@@ -590,6 +590,15 @@
               ]
             },
             {
+              "id": "chat-bookmarks",
+              "name": "Chat Bookmarks",
+              "description": "Bookmark chats to hide them from open tabs while keeping them searchable in Quick Search and History.",
+              "module": "plugins/chat-bookmarks.ts",
+              "client": "plugins/chat-bookmarks.client.tsx",
+              "enabled": true,
+              "config": {}
+            },
+            {
               "id": "workspace-tab-groups",
               "name": "Tab Groups",
               "description": "Groups workspace tabs with colored labels, collapse controls, and drag-and-drop membership.",

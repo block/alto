@@ -1,0 +1,14 @@
+.workspace-tab-bookmark {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--ui-action);
+}
+
+.workspace-tab-bookmark > svg {
+  fill: currentColor;
+}
+
+.vertical-tab-rail.is-collapsed .workspace-tab > .workspace-tab-bookmark {
+  display: none;
+}

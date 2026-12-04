@@ -75,12 +75,45 @@
 }
 .chat-history-scope {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
   padding: 0 var(--space-3) var(--space-4);
   color: var(--ui-text-secondary);
   font-size: var(--type-label);
+}
+.chat-history-scope-leading {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.chat-history-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: calc(var(--space-1) / 2);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-control-fill);
+}
+.chat-history-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-icon);
+  padding: 0 var(--space-3);
+  cursor: pointer;
+}
+.chat-history-filter-count {
+  color: var(--ui-text-secondary);
+  font-size: var(--type-supporting);
+  font-variant-numeric: tabular-nums;
+}
+.chat-history-row-bookmark {
+  flex-shrink: 0;
+  color: var(--ui-action);
+  fill: currentColor;
 }
 .chat-history-day { margin-bottom: var(--space-5); }
 .chat-history-day h2 {
