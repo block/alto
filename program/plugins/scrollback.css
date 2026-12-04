@@ -136,7 +136,7 @@
   }
 }
 
-@container conversation-column (max-width: 440px) {
+@container conversation-column (max-width: 860px) {
   .scrollback-minimap { display: none; }
 
   .shell-box:has(> .scrollback-minimap) > .conversation-stage > .conversation-feed {

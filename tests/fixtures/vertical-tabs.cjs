@@ -572,7 +572,7 @@ async function check() {
       near(measured.feed.width, column, 'transcript uses the pane reading width')
       near(measured.composer.width, column, 'Composer uses the pane reading width')
       assert.ok(measured.title.width > 0 && measured.feed.width > 0, label + ': each pane has visible title and transcript geometry')
-      assert.equal(measured.minimap.display === 'none', measured.pane.width <= 440, label + ': scrollback visibility follows each pane, not the window')
+      assert.equal(measured.minimap.display === 'none', measured.pane.width <= 860, label + ': scrollback visibility follows each pane, not the window')
       if (measured.minimap.display !== 'none') for (const part of ['box', 'track', 'tick', 'fill']) {
         assert.ok(measured.minimap[part].right <= measured.feed.left + 1, label + ': scrollback ' + part + ' stays before the transcript ' + JSON.stringify(measured))
       }
