@@ -324,7 +324,9 @@
                 "defaultAccent": "#7c3aed",
                 "defaultChrome": "alto",
                 "defaultCode": "alto",
-                "defaultOuterPane": { "texture": "auto" }
+                "defaultOuterPane": {
+                  "texture": "auto"
+                }
               }
             },
             {
@@ -347,6 +349,16 @@
           "client": "plugins/interface-appearance.client.ts",
           "enabled": true,
           "config": {}
+        },
+        {
+          "id": "interface-motion",
+          "name": "Interface Motion",
+          "description": "Adds subtle transitions, tactile control feedback, and directional surface entrances across Alto.",
+          "client": "plugins/interface-motion.client.tsx",
+          "enabled": true,
+          "config": {
+            "defaultLevel": "subtle"
+          }
         },
         {
           "id": "search",

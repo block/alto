@@ -1,0 +1,1040 @@
+/* Interface Motion: subtle tactile transitions, directional surface entrances,
+   and micro-feedback across Alto. Scoped to html[data-alto-motion] so Off or
+   disabling the plugin restores stock static behavior cleanly. */
+
+.interface-motion-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-surface-inset);
+}
+
+.interface-motion-picker > button {
+  min-width: 0;
+  min-height: var(--control-compact);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1) var(--ui-control-inline-padding);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@container settings-content (max-width: 520px) {
+  .interface-motion-picker {
+    width: 100%;
+  }
+}
+
+:root {
+  --motion-fast: 115ms;
+  --motion-normal: 175ms;
+  --motion-smooth: 240ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-snap: cubic-bezier(0.2, 0.85, 0.25, 1);
+  --motion-ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --motion-shift-sm: var(--space-1);
+  --motion-shift-md: var(--space-2);
+  --motion-split-origin: 86%;
+  --motion-split-slide: var(--space-4);
+  --motion-press: 0.978;
+  --motion-icon-press: 0.92;
+  --motion-icon-hover: 1.06;
+  --motion-row-press: 0.992;
+}
+
+html[data-alto-motion='expressive'] {
+  --motion-fast: 135ms;
+  --motion-normal: 210ms;
+  --motion-smooth: 290ms;
+  --motion-ease-spring: cubic-bezier(0.34, 1.68, 0.64, 1);
+  --motion-shift-sm: calc(var(--space-1) * 1.5);
+  --motion-shift-md: calc(var(--space-2) * 1.4);
+  --motion-split-origin: 92%;
+  --motion-split-slide: calc(var(--space-4) * 1.5);
+  --motion-press: 0.962;
+  --motion-icon-press: 0.89;
+  --motion-icon-hover: 1.11;
+  --motion-row-press: 0.986;
+}
+
+@keyframes alto-motion-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes alto-motion-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-md)) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-sm)) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-pop-down {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift-sm))) scale(0.984);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-pop-right {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--motion-shift-sm))) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-hud-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-md)) scale(0.978);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-split-unfold {
+  from {
+    flex-basis: var(--motion-split-origin);
+  }
+  to {
+    flex-basis: calc(var(--workspace-split-ratio) * 100%);
+  }
+}
+
+@keyframes alto-motion-split-pane-x {
+  from {
+    opacity: 0;
+    transform: translateX(var(--motion-split-slide));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-split-pane-y {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-split-slide));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-split-divider-x {
+  from {
+    opacity: 0;
+    transform: scaleY(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-split-divider-y {
+  from {
+    opacity: 0;
+    transform: scaleX(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-disclosure-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-0.75 * var(--motion-shift-sm)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-sm)) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes alto-motion-fade-subtle {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes alto-motion-check-pop {
+  0% { transform: scale(0.55); opacity: 0; }
+  65% { transform: scale(1.16); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+
+@keyframes alto-motion-dot-breathe {
+  0%, 100% {
+    opacity: 0.68;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.24);
+  }
+}
+
+@keyframes alto-motion-stop-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.68; }
+}
+
+@keyframes alto-motion-orbit-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* -------------------------------------------------------------------------
+     1. Controls, buttons, icon buttons, segments, switches, and swatches
+     ------------------------------------------------------------------------- */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-button, .button) {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      border-color var(--motion-fast) var(--motion-ease-out),
+      box-shadow var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-button, .button):active:not(:disabled) {
+    transform: scale(var(--motion-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button) {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      opacity var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button):active:not(:disabled) {
+    transform: scale(var(--motion-icon-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button) > svg {
+    transition: transform var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button):hover:not(:disabled) > svg {
+    transform: scale(var(--motion-icon-hover));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button):active:not(:disabled) > svg {
+    transform: scale(0.95);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .alto-segment,
+    .alto-toolbar-modes > button,
+    .plugin-category-filters > button,
+    .pr-dashboard-bucket,
+    .theme-mode-picker > button,
+    .interface-motion-picker > button,
+    .composer-picker-reasoning button
+  ) {
+    transition:
+      background-color var(--motion-normal) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      box-shadow var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .alto-segment,
+    .alto-toolbar-modes > button,
+    .plugin-category-filters > button,
+    .pr-dashboard-bucket,
+    .theme-mode-picker > button,
+    .interface-motion-picker > button,
+    .composer-picker-reasoning button
+  ):active:not(:disabled) {
+    transform: scale(var(--motion-press));
+  }
+
+  /* Tactile switches with subtle spring travel and press stretch */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.plugin-switch, .settings-switch) {
+    transition: background-color var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .plugin-switch > span,
+  html[data-alto-motion]:not([data-alto-motion='off']) .settings-switch i {
+    transition: transform var(--motion-smooth) var(--motion-ease-spring);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .plugin-switch:active:not(:disabled) > span {
+    transform: scaleX(1.16);
+    transform-origin: left center;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .plugin-switch.on:active:not(:disabled) > span {
+    transform: translateX(12px) scaleX(1.16);
+    transform-origin: right center;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .settings-row.is-interactive:active:not(:disabled) .settings-switch i {
+    transform: scaleX(1.16);
+    transform-origin: left center;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .settings-row.is-interactive:active:not(:disabled) .settings-switch.on i {
+    transform: translateX(13px) scaleX(1.16);
+    transform-origin: right center;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .settings-radio-mark {
+    transition:
+      background-color var(--motion-normal) var(--motion-ease-out),
+      border-color var(--motion-normal) var(--motion-ease-out),
+      color var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-spring);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .settings-radio-mark.is-selected > svg {
+    animation: alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-checkbox input {
+    transition:
+      border-color var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-checkbox:active input:not(:disabled) {
+    transform: scale(0.9);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-checkbox > svg {
+    transition: opacity var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-checkbox input:checked + svg {
+    animation: alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-item-text {
+    transition: color var(--motion-normal) var(--motion-ease-out);
+  }
+
+  /* Accent and tab-group color swatches */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.theme-accent-preset, .workspace-tab-group-colors > button) {
+    transition:
+      transform var(--motion-normal) var(--motion-ease-spring),
+      outline-offset var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.theme-accent-preset, .workspace-tab-group-colors > button):hover:not(:disabled) {
+    transform: scale(1.12);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.theme-accent-preset, .workspace-tab-group-colors > button):active:not(:disabled) {
+    transform: scale(0.92);
+  }
+
+  /* -------------------------------------------------------------------------
+     2. Composer: elevation, send petal, triggers, and attachment chips
+     ------------------------------------------------------------------------- */
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer {
+    transition:
+      min-height var(--motion-smooth) var(--motion-ease-out),
+      padding-bottom var(--motion-smooth) var(--motion-ease-out),
+      border-color var(--motion-normal) var(--motion-ease-out),
+      background-color var(--motion-normal) var(--motion-ease-out),
+      box-shadow var(--motion-smooth) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer.composer-focus-continuity {
+    transition: none;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      opacity var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-spring);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button:not(.stop):not(:disabled):hover {
+    transform: scale(1.04);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button:not(:disabled):active {
+    transform: scale(var(--motion-icon-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button > :is(svg, .stop-glyph) {
+    transition: transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  /* Preserve the resting translate(-3px, -3px) inset while adding a subtle launch nudge */
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button:not(.stop):not(:disabled):hover > svg {
+    transform: translate(-3px, -4.5px);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button.stop:not(:disabled) > .stop-glyph {
+    animation: alto-motion-stop-breathe 2.2s ease-in-out infinite;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer :is(
+    .composer-attach,
+    button.composer-workspace-trigger,
+    .composer-permission-trigger,
+    .composer-model-trigger
+  ) {
+    transition:
+      color var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer :is(
+    .composer-attach,
+    button.composer-workspace-trigger,
+    .composer-permission-trigger,
+    .composer-model-trigger
+  ):active:not(:disabled) {
+    transform: scale(var(--motion-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .composer-attach > svg {
+    transition: transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer .composer-attach:hover:not(:disabled) > svg {
+    transform: rotate(-10deg) scale(1.05);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.composer-images figure, .composer-file) {
+    animation: alto-motion-chip-in var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images img {
+    transition: transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images figure:hover img {
+    transform: scale(1.03);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images button,
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-file button {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-spring);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images button:hover {
+    transform: scale(1.1);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images button:active,
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-file button:active {
+    transform: scale(0.9);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-drop-target {
+    animation: alto-motion-chip-in var(--motion-fast) var(--motion-ease-out) backwards;
+  }
+
+  /* -------------------------------------------------------------------------
+     3. Floating surfaces: dialogs, pickers, menus, HUDs, tooltips, rows
+     ------------------------------------------------------------------------- */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .alto-overlay-layer,
+    .search-backdrop,
+    .harpoon-backdrop,
+    .todo-modal-layer,
+    .workspace-tab-switcher-layer
+  ) {
+    animation: alto-motion-scrim-in var(--motion-fast) ease-out backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .search-palette,
+    .harpoon-dialog,
+    .todo-move-dialog,
+    .workspace-tab-switcher,
+    .program-modal,
+    .alto-dialog
+  ) {
+    animation: alto-motion-dialog-in var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  /* Upward popovers anchored above the Composer */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .composer-model-picker:not([data-presentation='dialog']),
+    .composer-workspace-picker,
+    .composer-permission-picker,
+    .skill-picker
+  ) {
+    transform-origin: bottom center;
+    animation: alto-motion-pop-up var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-model-picker:not([data-presentation='dialog']) {
+    transform-origin: bottom right;
+  }
+
+  /* Downward popovers and context menus */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .workspace-project-picker,
+    .workspace-thread-picker,
+    .workspace-tab-group-menu,
+    .workspace-tab-action-menu,
+    .work-target-popover,
+    .work-target-location-error,
+    [role='menu']
+  ) {
+    transform-origin: top center;
+    animation: alto-motion-pop-down var(--motion-fast) var(--motion-ease-out) backwards;
+  }
+
+  /* Bottom-right HUD overlays */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.leader-hud, .workspace-pane-kind-picker) {
+    transform-origin: bottom right;
+    animation: alto-motion-hud-in var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .scrollback-preview {
+    transform-origin: left center;
+    animation: alto-motion-pop-right var(--motion-fast) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-tooltip, [role='tooltip']) {
+    animation: alto-motion-pop-down var(--motion-fast) var(--motion-ease-out) backwards;
+  }
+
+  /* Choice rows and menu items */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .alto-choice-row,
+    :is([role='menu'], [role='listbox']) :is([role='menuitem'], [role='menuitemradio'], [role='menuitemcheckbox'], [role='option']),
+    [data-native-overlay='workspace-pane-kind'] .workspace-pane-kind-options > button,
+    .workspace-project-picker > button,
+    .workspace-thread-picker button,
+    .workspace-tab-group-menu > button,
+    .workspace-tab-action-menu button,
+    .work-target-option,
+    .composer-picker-options > button,
+    .composer-picker-agent-choice,
+    .composer-workspace-picker > button,
+    .composer-permission-picker > button,
+    .skill-picker button,
+    .workspace-tab-switcher-list button
+  ) {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .alto-choice-row,
+    :is([role='menu'], [role='listbox']) :is([role='menuitem'], [role='menuitemradio'], [role='menuitemcheckbox'], [role='option']),
+    .workspace-project-picker > button,
+    .workspace-thread-picker button,
+    .workspace-tab-group-menu > button,
+    .work-target-option,
+    .composer-picker-options > button,
+    .composer-picker-agent-choice,
+    .workspace-tab-switcher-list button
+  ):active:not(:disabled):not([aria-disabled='true']) {
+    transform: scale(var(--motion-row-press));
+  }
+
+  /* -------------------------------------------------------------------------
+     4. Workspace splits, tabs, vertical rail, pane tabs, and headers
+     ------------------------------------------------------------------------- */
+  /* Newly created splits (Cmd+D -> C, Cmd+Shift+D, Alt+N, Cmd+Shift+T) unfold cleanly */
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-split[data-motion-split-enter='true'] > .workspace-split-first {
+    animation: alto-motion-split-unfold var(--motion-smooth) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-split-horizontal[data-motion-split-enter='true'] > .workspace-split-divider {
+    animation: alto-motion-split-divider-x var(--motion-smooth) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-split-vertical[data-motion-split-enter='true'] > .workspace-split-divider {
+    animation: alto-motion-split-divider-y var(--motion-smooth) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-split-horizontal[data-motion-split-enter='true'] > .workspace-split-second > .workspace-chat-pane {
+    animation: alto-motion-split-pane-x var(--motion-smooth) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-split-vertical[data-motion-split-enter='true'] > .workspace-split-second > .workspace-chat-pane {
+    animation: alto-motion-split-pane-y var(--motion-smooth) var(--motion-ease-out) backwards;
+  }
+
+  /* Keyboard resize (Alt+= / Alt+-) and divider double-click reset glide; pointer drag stays instant */
+  html[data-alto-motion]:not([data-alto-motion='off']):not(.is-resizing-workspace-pane) .workspace-split:not([data-motion-split-enter]) > .workspace-split-first {
+    transition: flex-basis var(--motion-normal) var(--motion-ease-out);
+  }
+
+  /* Subtle rise/settle on the split-pane composer as focus moves between panes */
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-pane-composer .composer-wrap {
+    transition:
+      opacity var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']):not([data-composer-unfocused='dim']) .workspace-chat-pane:not(.is-focused) .workspace-pane-composer:not(:focus-within) .composer-wrap {
+    transform: translateY(var(--motion-shift-sm));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tabbar, .vertical-tab-rail) .workspace-tab:not(.workspace-tab-group-member):not(.workspace-tab-group-label) {
+    transition:
+      background-color var(--motion-normal) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      border-color var(--motion-fast) var(--motion-ease-out),
+      box-shadow var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tabbar, .vertical-tab-rail) .workspace-tab:not([data-tab-drop]):active {
+    transform: scale(var(--motion-row-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .pane-tab {
+    transition:
+      background-color var(--motion-normal) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      box-shadow var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .pane-tab:not(.dragging):active {
+    transform: scale(var(--motion-row-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-close, .pane-tab-close) {
+    transform: scale(0.86);
+    transition:
+      opacity var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .workspace-tab:hover .workspace-tab-close,
+    .workspace-tab.is-active .workspace-tab-close,
+    .workspace-tab-close:focus-visible,
+    .pane-tab:hover .pane-tab-close,
+    .pane-tab.active .pane-tab-close,
+    .pane-tab-close:focus-visible
+  ) {
+    transform: scale(1);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-close, .pane-tab-close):active {
+    transform: scale(var(--motion-icon-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .workspace-tab-add,
+    .pane-tab-new,
+    .workspace-history-controls > button,
+    .workspace-pane-actions button,
+    .work-target-button
+  ) {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      opacity var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .workspace-tab-add,
+    .pane-tab-new,
+    .workspace-history-controls > button,
+    .workspace-pane-actions button
+  ):active:not(:disabled) {
+    transform: scale(var(--motion-icon-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-add, .pane-tab-new) > svg {
+    transition: transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-add, .pane-tab-new):hover:not(:disabled) > svg {
+    transform: scale(var(--motion-icon-hover));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .work-target-control {
+    transition: max-width var(--motion-smooth) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-pane-title-rename {
+    transform: scale(0.9);
+    transition:
+      opacity var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .workspace-pane-title-control:hover,
+    .workspace-pane-title-control:focus-within
+  ) .workspace-pane-title-rename {
+    transform: scale(1);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-split-divider, .vertical-tab-rail-resize) {
+    transition: background-color var(--motion-normal) var(--motion-ease-out);
+  }
+
+  /* Calm arrival & breathing pulse for background finished chat indicator */
+  html[data-alto-motion]:not([data-alto-motion='off']) .thread-status-indicator.finished > i {
+    animation:
+      alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards,
+      alto-motion-dot-breathe 2.8s ease-in-out 320ms infinite;
+  }
+
+  /* -------------------------------------------------------------------------
+     5. Conversation feed: orbit, disclosures, cards, links, copy, jump-latest
+     ------------------------------------------------------------------------- */
+  html[data-alto-motion]:not([data-alto-motion='off']) .empty-orbit {
+    transition: transform var(--motion-smooth) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .empty-orbit:hover {
+    transform: scale(1.04);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .empty-orbit::after {
+    animation: alto-motion-orbit-spin 36s linear infinite;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .starter-grid button {
+    transition:
+      border-color var(--motion-normal) var(--motion-ease-out),
+      background-color var(--motion-normal) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .starter-grid button:hover {
+    transform: translateY(-1.5px);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .starter-grid button:active {
+    transform: scale(var(--motion-press));
+  }
+
+  /* Disclosure controls (excluding live-trace summaries to avoid Chromium text-clip repaints) */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.activity-turn-summary, .file-change-disclosure) {
+    transition:
+      color var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .activity-turn-summary svg,
+    .activity-tool-group-summary svg:last-child,
+    .file-change-chevron,
+    .plugin-disclosure svg,
+    .agent-task-chevron
+  ) {
+    transition: transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .activity-tool-group-items,
+    .file-change-files,
+    .plugin-children,
+    .agent-task[open] > .agent-task-details
+  ) {
+    animation: alto-motion-disclosure-in var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .approval-card {
+    animation: alto-motion-card-in var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .file-change-card {
+    transition: border-color var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .file-change-card:hover {
+    border-color: var(--ui-control-border-hover);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .activity-message-copy {
+    transition:
+      color var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      opacity var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .activity-message-copy:active {
+    transform: scale(var(--motion-icon-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .activity-message-copy.is-copied > svg {
+    animation: alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block figcaption button {
+    opacity: 0.68;
+    transition:
+      opacity var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block:hover figcaption button,
+  html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block figcaption button:focus-visible {
+    opacity: 1;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block figcaption button:active {
+    transform: scale(var(--motion-icon-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .activity-markdown :is(
+    .git-action-link,
+    .smart-link-code > span > code,
+    .file-citation
+  ) {
+    transition:
+      color var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      border-color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  /* Jump-to-latest preserves translateX(-50%) centering at all states */
+  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest {
+    transition:
+      opacity var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-smooth) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:hover {
+    transform: translate(-50%, -2px) scale(1.04);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:active {
+    transform: translate(-50%, 0) scale(0.95);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest > svg {
+    transition: transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:hover > svg {
+    transform: translateY(1.5px);
+  }
+
+  /* -------------------------------------------------------------------------
+     6. Turn progress pill, steering queue, and scrollback minimap
+     ------------------------------------------------------------------------- */
+  html[data-alto-motion]:not([data-alto-motion='off']) .turn-progress-control {
+    transition: transform var(--motion-smooth) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .turn-progress-pill {
+    transition:
+      border-color var(--motion-normal) var(--motion-ease-out),
+      box-shadow var(--motion-normal) var(--motion-ease-out),
+      color var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .turn-progress-pill:hover {
+    border-color: var(--ui-control-border-hover);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .turn-progress-ring-value {
+    transition: stroke-dashoffset var(--motion-smooth) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .turn-progress-complete {
+    animation: alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.turn-progress-details, .turn-progress-file-details) {
+    transform: translate(-50%, var(--motion-shift-sm)) scale(0.985);
+    transition:
+      opacity var(--motion-normal) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-out),
+      visibility 0s linear var(--motion-normal);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .turn-progress-control:hover:not(:has(.turn-progress-files-trigger:hover)) .turn-progress-details,
+    .turn-progress-control:focus-visible .turn-progress-details,
+    .turn-progress-control:has(.turn-progress-files-trigger:hover) .turn-progress-file-details,
+    .turn-progress-control:has(.turn-progress-files-trigger:focus-visible) .turn-progress-file-details
+  ) {
+    transform: translate(-50%, 0) scale(1);
+    transition-delay: 50ms, 50ms, 0s;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .steer-queue {
+    animation: alto-motion-pop-up var(--motion-normal) var(--motion-ease-out) backwards;
+    transition: transform var(--motion-smooth) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .steer-row {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      opacity var(--motion-fast) ease,
+      transform var(--motion-fast) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.steer-edit-button, .steer-now, .steer-remove, .steer-edit-actions button) {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.steer-edit-button, .steer-now, .steer-remove, .steer-edit-actions button):active:not(:disabled) {
+    transform: scale(var(--motion-press));
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .scrollback-tick::after {
+    transition:
+      width var(--motion-fast) var(--motion-ease-out),
+      height var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  /* -------------------------------------------------------------------------
+     7. Inputs, settings, plugins, PR dashboard, agents, tasks, chat history
+     ------------------------------------------------------------------------- */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .alto-field,
+    .plugins-search,
+    .program-modal-search,
+    .pr-dashboard-search,
+    .chat-history-search,
+    .todo-add-item,
+    .workspace-tab-name-input,
+    .workspace-pane-title-input,
+    .steer-editor
+  ) {
+    transition:
+      border-color var(--motion-fast) var(--motion-ease-out),
+      background-color var(--motion-fast) var(--motion-ease-out),
+      box-shadow var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .settings-row.is-interactive,
+    .program-modal-nav-item,
+    .plugin-row,
+    .pr-dashboard-row,
+    .agent-task-summary,
+    .chat-history-row,
+    .todo-item,
+    .todo-chat-link,
+    .todo-project-toggle,
+    .todo-other-toggle,
+    .history-entry,
+    .history-workspace-heading
+  ) {
+    transition:
+      background-color var(--motion-fast) var(--motion-ease-out),
+      color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-fast) var(--motion-ease-snap);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.settings-page, .plugins-workspace) {
+    animation: alto-motion-fade-subtle var(--motion-fast) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .pr-dashboard-flyout {
+    transition:
+      transform var(--motion-normal) var(--motion-ease-out),
+      opacity var(--motion-fast) var(--motion-ease-out),
+      visibility 0s linear var(--motion-normal);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .pr-dashboard-flyout.is-open {
+    transition-delay: 0s;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .pr-dashboard-row-link {
+    transition:
+      color var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .pr-dashboard-row:hover .pr-dashboard-row-link {
+    transform: translate(1.5px, -1.5px);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-chat-link svg:last-child {
+    transition:
+      opacity var(--motion-fast) var(--motion-ease-out),
+      transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-chat-link:hover svg:last-child,
+  html[data-alto-motion]:not([data-alto-motion='off']) .todo-chat-link:focus-visible svg:last-child {
+    transform: translateX(2px);
+  }
+}
