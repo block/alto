@@ -623,6 +623,56 @@ describe('message markdown', () => {
     )
   })
 
+  it('shimmers only headers in headed reasoning traces while keeping body prose calm', () => {
+    const boldHeaders = renderToStaticMarkup(<ActivityTimeline active items={[{
+      id: 'reasoning-bold',
+      kind: 'reasoning',
+      title: 'Thinking',
+      content: [
+        '**Inspecting the shimmer**',
+        '',
+        'Checking how body paragraphs render with **inline emphasis**.',
+        '',
+        '- First detail',
+        '- Second detail',
+        '',
+        '**Refining the trace**\nBody line right beneath the bold header.',
+      ].join('\n'),
+      status: 'streaming',
+      timestamp: '',
+    }]} />)
+
+    expect(boldHeaders).toContain(
+      '<p><span class="activity-text-line activity-working-shimmer"><strong>Inspecting the shimmer</strong><span',
+    )
+    expect(boldHeaders).toContain(
+      '<p><span class="activity-text-line">Checking how body paragraphs render with <strong>inline emphasis</strong>.</span></p>',
+    )
+    expect(boldHeaders).toContain('<li><span class="activity-text-line">First detail</span></li>')
+    expect(boldHeaders).toContain(
+      '<p><span class="activity-text-line activity-working-shimmer"><strong>Refining the trace</strong><span',
+    )
+    expect(boldHeaders).toContain('\nBody line right beneath the bold header.</p>')
+    expect(boldHeaders.match(/activity-working-shimmer/g)).toHaveLength(2)
+
+    const markdownHeadings = renderToStaticMarkup(<ActivityTimeline active items={[{
+      id: 'reasoning-headings',
+      kind: 'reasoning',
+      title: 'Thinking',
+      content: '### Checking the files\n\nReading `markdown.tsx` and `activity.tsx`.',
+      status: 'streaming',
+      timestamp: '',
+    }]} />)
+
+    expect(markdownHeadings).toContain(
+      '<h3><span class="activity-text-line activity-working-shimmer">Checking the files<span',
+    )
+    expect(markdownHeadings).toContain(
+      '<p><span class="activity-text-line">Reading <code>markdown.tsx</code> and <code>activity.tsx</code>.</span></p>',
+    )
+    expect(markdownHeadings.match(/activity-working-shimmer/g)).toHaveLength(1)
+  })
+
   it('offers timestamps and copy actions for prompts and completed replies', () => {
     const prompt = renderToStaticMarkup(<ActivityCard item={{
       id: 'user-complete',

@@ -218,17 +218,6 @@ html[data-alto-motion='expressive'] {
   100% { transform: none; opacity: 1; }
 }
 
-@keyframes alto-motion-dot-breathe {
-  0%, 100% {
-    opacity: 0.68;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.24);
-  }
-}
-
 @keyframes alto-motion-stop-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.68; }
@@ -743,11 +732,9 @@ html[data-alto-motion='expressive'] {
     transition: background-color var(--motion-normal) var(--motion-ease-out);
   }
 
-  /* Calm arrival & breathing pulse for background finished chat indicator */
+  /* One-shot arrival pop for background finished chat indicator (no continuous pulse) */
   html[data-alto-motion]:not([data-alto-motion='off']) .thread-status-indicator.finished > i {
-    animation:
-      alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards,
-      alto-motion-dot-breathe 2.8s ease-in-out 320ms infinite;
+    animation: alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards;
   }
 
   /* -------------------------------------------------------------------------

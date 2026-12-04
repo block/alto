@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 
-export const WorkingShimmerContext = createContext(false)
+export type WorkingShimmerMode = boolean | 'all' | 'headers'
+
+export const WorkingShimmerContext = createContext<WorkingShimmerMode>(false)
 
 export function WorkingShimmer({
   active,
@@ -12,7 +14,7 @@ export function WorkingShimmer({
   children: ReactNode
 }): ReactNode {
   const inherited = useContext(WorkingShimmerContext)
-  const enabled = active ?? inherited
+  const enabled = active ?? (inherited === true || inherited === 'all')
   const root = useRef<HTMLSpanElement>(null)
   const sweep = useRef<HTMLSpanElement>(null)
   const highlight = useRef<HTMLSpanElement>(null)

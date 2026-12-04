@@ -35,7 +35,7 @@ import type {
 } from '../markdown-api.js'
 import { openMarkdownFileLink, resolveMarkdownFileLink } from '../markdown-api.js'
 import { MarkdownLink } from '../markdown-link.js'
-import { WorkingShimmer } from './working-shimmer.js'
+import { WorkingShimmer, WorkingShimmerContext } from './working-shimmer.js'
 
 interface DirectiveNode {
   type: string
@@ -344,13 +344,46 @@ function markdownTagName(node: ReactNode): string | undefined {
   return node.props.node?.tagName
 }
 
-function lineFragmentChildren(children: ReactNode): ReactNode {
+function isStrongNode(node: ReactNode): boolean {
+  return markdownTagName(node) === 'strong'
+}
+
+function isLineBreakNode(node: ReactNode): boolean {
+  return markdownTagName(node) === 'br'
+}
+
+function splitBoldHeader(children: ReactNode): { header: ReactNode; rest: ReactNode[] } | undefined {
+  const nodes = Children.toArray(children)
+  let start = 0
+  while (start < nodes.length) {
+    const current = nodes[start]
+    if (typeof current !== 'string' || current.trim()) break
+    start += 1
+  }
+  if (start >= nodes.length || !isStrongNode(nodes[start])) return undefined
+
+  const remaining = nodes.slice(start + 1)
+  const restHasContent = remaining.some((node) => typeof node !== 'string' || node.trim().length > 0)
+  if (!restHasContent) return { header: children, rest: [] }
+
+  const next = remaining[0]
+  if (isLineBreakNode(next) || (typeof next === 'string' && /^[ \t]*\r?\n/.test(next))) {
+    return { header: nodes.slice(0, start + 1), rest: remaining }
+  }
+  return undefined
+}
+
+function lineFragmentChildren(children: ReactNode, active?: boolean): ReactNode {
   const result: ReactNode[] = []
   let inline: ReactNode[] = []
   let segment = 0
   const flush = (): void => {
     if (!inline.length) return
-    result.push(<WorkingShimmer className="activity-text-line" key={`line:${segment}`}>{inline}</WorkingShimmer>)
+    result.push(
+      <WorkingShimmer className="activity-text-line" {...(active !== undefined ? { active } : {})} key={`line:${segment}`}>
+        {inline}
+      </WorkingShimmer>,
+    )
     inline = []
     segment += 1
   }
@@ -729,38 +762,71 @@ export function MarkdownContent({
   urlTransform?: (url: string, key: string) => string
 }): ReactNode {
   const math = useContext(MathRendererContext)
+  const shimmerMode = useContext(WorkingShimmerContext)
+  const shimmerHeaders = shimmerMode === 'headers'
+  const shimmerAll = shimmerMode === true || shimmerMode === 'all'
+  const shimmerHeadings = shimmerHeaders || shimmerAll
   const Math = math?.component
   const markdownSource = math?.preprocess ? math.preprocess(source) : source
   const remarkPlugins = useMemo(
     () => math ? [...markdownPlugins, ...math.remarkPlugins] : markdownPlugins,
     [math],
   )
-  const components = useMemo<Components>(() => ({
-    a: ({ node: _node, ...props }) => <SmartLink {...props} />,
-    table: ResizableMarkdownTable,
-    th: ResizableMarkdownHeader,
-    p: ({ node: _node, children, ...props }) => (
-      <p {...props}><WorkingShimmer className="activity-text-line">{children}</WorkingShimmer></p>
-    ),
-    li: ({ node: _node, children, ...props }) => (
-      <li {...props}>{lineFragmentChildren(children)}</li>
-    ),
-    pre: ({ node: _node, children, ...props }) => {
-      const formula = displayMath(children)
-      if (Math && formula !== undefined) return <Math formula={formula} display />
-      const block = fencedCode(children)
-      return CodeBlock && block
-        ? <CodeBlock {...block} />
-        : <pre {...props}>{children}</pre>
-    },
-    code: ({ node: _node, className, children, ...props }) => {
-      const classes = new Set((className ?? '').split(/\s+/))
-      const formula = plainText(children)
-      return Math && formula !== undefined && classes.has('language-math') && classes.has('math-inline')
-        ? <Math formula={formula} display={false} />
-        : <code {...props} className={className}>{children}</code>
-    },
-  }), [CodeBlock, Math])
+  const components = useMemo<Components>(() => {
+    const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'): NonNullable<Components['h1']> => (
+      ({ node: _node, children, ...props }) => (
+        <Tag {...props}>
+          {shimmerHeadings
+            ? <WorkingShimmer className="activity-text-line" active>{children}</WorkingShimmer>
+            : children}
+        </Tag>
+      )
+    )
+    return {
+      a: ({ node: _node, ...props }) => <SmartLink {...props} />,
+      table: ResizableMarkdownTable,
+      th: ResizableMarkdownHeader,
+      h1: heading('h1'),
+      h2: heading('h2'),
+      h3: heading('h3'),
+      h4: heading('h4'),
+      h5: heading('h5'),
+      h6: heading('h6'),
+      p: ({ node: _node, children, ...props }) => {
+        if (!shimmerHeaders) {
+          return <p {...props}><WorkingShimmer className="activity-text-line">{children}</WorkingShimmer></p>
+        }
+        const split = splitBoldHeader(children)
+        if (!split) {
+          return <p {...props}><WorkingShimmer className="activity-text-line" active={false}>{children}</WorkingShimmer></p>
+        }
+        return (
+          <p {...props}>
+            <WorkingShimmer className="activity-text-line" active>{split.header}</WorkingShimmer>
+            {split.rest}
+          </p>
+        )
+      },
+      li: ({ node: _node, children, ...props }) => (
+        <li {...props}>{lineFragmentChildren(children, shimmerHeaders ? false : undefined)}</li>
+      ),
+      pre: ({ node: _node, children, ...props }) => {
+        const formula = displayMath(children)
+        if (Math && formula !== undefined) return <Math formula={formula} display />
+        const block = fencedCode(children)
+        return CodeBlock && block
+          ? <CodeBlock {...block} />
+          : <pre {...props}>{children}</pre>
+      },
+      code: ({ node: _node, className, children, ...props }) => {
+        const classes = new Set((className ?? '').split(/\s+/))
+        const formula = plainText(children)
+        return Math && formula !== undefined && classes.has('language-math') && classes.has('math-inline')
+          ? <Math formula={formula} display={false} />
+          : <code {...props} className={className}>{children}</code>
+      },
+    }
+  }, [CodeBlock, Math, shimmerHeaders, shimmerHeadings])
   return (
     <div className={className} aria-label={label}>
       <ReactMarkdown

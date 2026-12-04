@@ -793,6 +793,10 @@ function BufferedMessageMarkdown({
   )
 }
 
+function hasMarkdownHeader(source: string): boolean {
+  return /^\s*(?:#{1,6}\s+\S|\*\*[^*\n]+?\*\*\s*$)/m.test(source)
+}
+
 export function shouldObserveActivityHeight(
   kind: ActivityItem['kind'],
   visible: boolean,
@@ -965,7 +969,11 @@ export function ActivityCard({
             ) : displayedContent && (
             prose && markdown
               ? (
-                  <WorkingShimmerContext.Provider value={activeTrace && visible}>
+                  <WorkingShimmerContext.Provider
+                    value={activeTrace && visible
+                      ? (item.kind === 'reasoning' && hasMarkdownHeader(displayedContent) ? 'headers' : true)
+                      : false}
+                  >
                     <BufferedMessageMarkdown
                       source={displayedContent}
                       stabilize={animating}
