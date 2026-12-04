@@ -344,6 +344,69 @@ function markdownTagName(node: ReactNode): string | undefined {
   return node.props.node?.tagName
 }
 
+interface ShimmerMdastNode {
+  type: string
+  value?: string
+  children?: ShimmerMdastNode[]
+  data?: {
+    hProperties?: Record<string, unknown>
+    [key: string]: unknown
+  }
+}
+
+function isHeaderMdastParagraph(node: ShimmerMdastNode): boolean {
+  if (node.type !== 'paragraph' || !Array.isArray(node.children) || node.children.length === 0) return false
+  let start = 0
+  while (start < node.children.length) {
+    const child = node.children[start]
+    if (!child || child.type !== 'text' || (child.value ?? '').trim()) break
+    start += 1
+  }
+  const first = node.children[start]
+  if (!first || first.type !== 'strong') return false
+  const rest = node.children.slice(start + 1)
+  const restHasContent = rest.some((child) => child.type !== 'text' || Boolean((child.value ?? '').trim()))
+  if (!restHasContent) return true
+  const next = rest[0]
+  return Boolean(next && (next.type === 'break' || (next.type === 'text' && /^[ \t]*\r?\n/.test(next.value ?? ''))))
+}
+
+function setShimmerTarget(node: ShimmerMdastNode, target: 'header' | 'none'): void {
+  node.data = {
+    ...node.data,
+    hProperties: {
+      ...node.data?.hProperties,
+      'data-shimmer-target': target,
+    },
+  }
+}
+
+function markDescendantsNoShimmer(node: ShimmerMdastNode, skip: ShimmerMdastNode): void {
+  if (node === skip) return
+  if (node.type === 'heading' || node.type === 'paragraph' || node.type === 'listItem') {
+    setShimmerTarget(node, 'none')
+  }
+  if (!Array.isArray(node.children)) return
+  for (const child of node.children) markDescendantsNoShimmer(child, skip)
+}
+
+function remarkLatestShimmerHeader() {
+  return (tree: ShimmerMdastNode): void => {
+    const children = tree.children ?? []
+    let latestHeader: ShimmerMdastNode | undefined
+    for (const child of children) {
+      if (child.type === 'heading' || isHeaderMdastParagraph(child)) {
+        latestHeader = child
+      }
+    }
+    if (!latestHeader) return
+    setShimmerTarget(latestHeader, 'header')
+    for (const child of children) {
+      markDescendantsNoShimmer(child, latestHeader)
+    }
+  }
+}
+
 function isStrongNode(node: ReactNode): boolean {
   return markdownTagName(node) === 'strong'
 }
@@ -763,24 +826,31 @@ export function MarkdownContent({
 }): ReactNode {
   const math = useContext(MathRendererContext)
   const shimmerMode = useContext(WorkingShimmerContext)
-  const shimmerHeaders = shimmerMode === 'headers'
+  const shimmerLatestHeader = shimmerMode === 'latest-header'
   const shimmerAll = shimmerMode === true || shimmerMode === 'all'
-  const shimmerHeadings = shimmerHeaders || shimmerAll
   const Math = math?.component
   const markdownSource = math?.preprocess ? math.preprocess(source) : source
   const remarkPlugins = useMemo(
-    () => math ? [...markdownPlugins, ...math.remarkPlugins] : markdownPlugins,
-    [math],
+    () => [
+      ...markdownPlugins,
+      ...(shimmerLatestHeader ? [remarkLatestShimmerHeader] : []),
+      ...(math ? math.remarkPlugins : []),
+    ],
+    [math, shimmerLatestHeader],
   )
   const components = useMemo<Components>(() => {
     const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'): NonNullable<Components['h1']> => (
-      ({ node: _node, children, ...props }) => (
-        <Tag {...props}>
-          {shimmerHeadings
-            ? <WorkingShimmer className="activity-text-line" active>{children}</WorkingShimmer>
-            : children}
-        </Tag>
-      )
+      ({ node: _node, children, ...rawProps }) => {
+        const { ['data-shimmer-target']: target, ...props } = rawProps as typeof rawProps & { 'data-shimmer-target'?: string }
+        const active = shimmerLatestHeader ? target === 'header' : shimmerAll
+        return (
+          <Tag {...props}>
+            {active
+              ? <WorkingShimmer className="activity-text-line" active>{children}</WorkingShimmer>
+              : children}
+          </Tag>
+        )
+      }
     )
     return {
       a: ({ node: _node, ...props }) => <SmartLink {...props} />,
@@ -792,24 +862,32 @@ export function MarkdownContent({
       h4: heading('h4'),
       h5: heading('h5'),
       h6: heading('h6'),
-      p: ({ node: _node, children, ...props }) => {
-        if (!shimmerHeaders) {
+      p: ({ node: _node, children, ...rawProps }) => {
+        const { ['data-shimmer-target']: target, ...props } = rawProps as typeof rawProps & { 'data-shimmer-target'?: string }
+        if (!shimmerLatestHeader) {
           return <p {...props}><WorkingShimmer className="activity-text-line">{children}</WorkingShimmer></p>
         }
-        const split = splitBoldHeader(children)
-        if (!split) {
+        if (target === 'none') {
           return <p {...props}><WorkingShimmer className="activity-text-line" active={false}>{children}</WorkingShimmer></p>
         }
-        return (
-          <p {...props}>
-            <WorkingShimmer className="activity-text-line" active>{split.header}</WorkingShimmer>
-            {split.rest}
-          </p>
-        )
+        if (target === 'header') {
+          const split = splitBoldHeader(children)
+          if (split) {
+            return (
+              <p {...props}>
+                <WorkingShimmer className="activity-text-line" active>{split.header}</WorkingShimmer>
+                {split.rest}
+              </p>
+            )
+          }
+        }
+        return <p {...props}><WorkingShimmer className="activity-text-line" active>{children}</WorkingShimmer></p>
       },
-      li: ({ node: _node, children, ...props }) => (
-        <li {...props}>{lineFragmentChildren(children, shimmerHeaders ? false : undefined)}</li>
-      ),
+      li: ({ node: _node, children, ...rawProps }) => {
+        const { ['data-shimmer-target']: target, ...props } = rawProps as typeof rawProps & { 'data-shimmer-target'?: string }
+        const active = shimmerLatestHeader ? target !== 'none' : undefined
+        return <li {...props}>{lineFragmentChildren(children, active)}</li>
+      },
       pre: ({ node: _node, children, ...props }) => {
         const formula = displayMath(children)
         if (Math && formula !== undefined) return <Math formula={formula} display />
@@ -826,7 +904,7 @@ export function MarkdownContent({
           : <code {...props} className={className}>{children}</code>
       },
     }
-  }, [CodeBlock, Math, shimmerHeaders, shimmerHeadings])
+  }, [CodeBlock, Math, shimmerAll, shimmerLatestHeader])
   return (
     <div className={className} aria-label={label}>
       <ReactMarkdown

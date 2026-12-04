@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 
-export type WorkingShimmerMode = boolean | 'all' | 'headers'
+export type WorkingShimmerMode = boolean | 'all' | 'latest-header'
 
 export const WorkingShimmerContext = createContext<WorkingShimmerMode>(false)
 

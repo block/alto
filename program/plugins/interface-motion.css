@@ -530,7 +530,7 @@ html[data-alto-motion='expressive'] {
     .workspace-tab-action-menu,
     .work-target-popover,
     .work-target-location-error,
-    [role='menu']
+    [role='menu']:not(.composer-permission-picker):not(.composer-workspace-picker)
   ) {
     transform-origin: top center;
     animation: alto-motion-pop-down var(--motion-fast) var(--motion-ease-out) backwards;
@@ -547,7 +547,7 @@ html[data-alto-motion='expressive'] {
     animation: alto-motion-pop-right var(--motion-fast) var(--motion-ease-out) backwards;
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-tooltip, [role='tooltip']) {
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-tooltip, [role='tooltip']):not(.button-hotkey-hint) {
     animation: alto-motion-pop-down var(--motion-fast) var(--motion-ease-out) backwards;
   }
 

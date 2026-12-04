@@ -17,7 +17,7 @@ import {
   User,
   Wrench,
 } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import type { ClientOverlays } from '../../../src/client/plugin-api.js'
 import type { ChatImage } from '../../../src/shared/protocol.js'
 import { withAsyncQuestionAnswers } from './async-question-model.js'
@@ -760,6 +760,23 @@ function MessageCopyButton({
 
 const MemoizedMessageMarkdown = memo(MessageMarkdown)
 
+function blockHasMarkdownHeader(source: string): boolean {
+  let fence: string | undefined
+  for (const line of source.split(/\r?\n/)) {
+    const trimmed = line.trimStart()
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!
+      if (!fence) fence = marker[0]!.repeat(marker.length)
+      else if (trimmed.startsWith(fence) && trimmed.slice(fence.length).trim() === '') fence = undefined
+      continue
+    }
+    if (fence) continue
+    if (/^(?:#{1,6}\s+\S|\*\*[^*\n]+?\*\*\s*$)/.test(trimmed)) return true
+  }
+  return false
+}
+
 function BufferedMessageMarkdown({
   source,
   stabilize,
@@ -772,29 +789,39 @@ function BufferedMessageMarkdown({
   const buffer = useRef<StreamingMarkdownBuffer | null>(null)
   if (!buffer.current) buffer.current = new StreamingMarkdownBuffer()
   const parts = buffer.current.update(source, stabilize)
+  const shimmerMode = useContext(WorkingShimmerContext)
+  const allBlocks = parts.tail ? [...parts.blocks, parts.tail] : parts.blocks
+  let latestHeaderBlockIndex = -1
+  if (shimmerMode === 'latest-header') {
+    for (let index = 0; index < allBlocks.length; index += 1) {
+      if (blockHasMarkdownHeader(allBlocks[index]!)) latestHeaderBlockIndex = index
+    }
+  }
 
   return (
     <div className="activity-streaming-markdown">
-      {parts.blocks.map((block, index) => (
-        <MemoizedMessageMarkdown
-          source={block}
-          key={`block:${index}`}
-          {...(codeBlock ? { codeBlock } : {})}
-        />
-      ))}
-      {parts.tail && (
-        <MemoizedMessageMarkdown
-          source={parts.tail}
-          key={`block:${parts.blocks.length}`}
-          {...(codeBlock ? { codeBlock } : {})}
-        />
-      )}
+      {allBlocks.map((block, index) => {
+        const rendered = (
+          <MemoizedMessageMarkdown
+            source={block}
+            key={`block:${index}`}
+            {...(codeBlock ? { codeBlock } : {})}
+          />
+        )
+        if (shimmerMode !== 'latest-header') return rendered
+        const blockShimmer = latestHeaderBlockIndex === -1
+          ? true
+          : index === latestHeaderBlockIndex
+            ? 'latest-header'
+            : false
+        return (
+          <WorkingShimmerContext.Provider value={blockShimmer} key={`block:${index}`}>
+            {rendered}
+          </WorkingShimmerContext.Provider>
+        )
+      })}
     </div>
   )
-}
-
-function hasMarkdownHeader(source: string): boolean {
-  return /^\s*(?:#{1,6}\s+\S|\*\*[^*\n]+?\*\*\s*$)/m.test(source)
 }
 
 export function shouldObserveActivityHeight(
@@ -971,7 +998,7 @@ export function ActivityCard({
               ? (
                   <WorkingShimmerContext.Provider
                     value={activeTrace && visible
-                      ? (item.kind === 'reasoning' && hasMarkdownHeader(displayedContent) ? 'headers' : true)
+                      ? (item.kind === 'reasoning' ? 'latest-header' : true)
                       : false}
                   >
                     <BufferedMessageMarkdown
