@@ -44,6 +44,7 @@ export interface ClientSessionSnapshot {
   agentUsage?: { used: number; size: number; cost?: { amount: number; currency: string } }
   agentCommands?: Array<{ name: string; description: string }>
   canSteer?: boolean
+  steerMode?: 'live' | 'interrupt'
   acceptsImages?: boolean
   canLoadModels?: boolean
   connected: boolean

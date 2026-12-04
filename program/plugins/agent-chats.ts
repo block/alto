@@ -355,15 +355,18 @@ export class AgentChats {
     if (chat.turn === 'idle') return this.send(id, input, chat.permissionMode, accepted ? { accepted } : {})
     const provider = this.agents.provider(chat.summary.providerId)
     if (!provider.steer) throw new Error('This agent does not support live steering')
+    const liveSteering = provider.snapshot().capabilities?.steering !== false
     this.steering.add(id)
     const messageId = `user:${randomUUID()}`
-    if (!chat.remote) chat.activities.push({ id: messageId, threadId: id, ...(chat.turnId ? { turnId: chat.turnId } : {}), kind: 'user', title: 'You', continuesTurn: true,
+    if (!chat.remote) chat.activities.push({ id: messageId, threadId: id, ...(liveSteering && chat.turnId ? { turnId: chat.turnId } : {}), kind: 'user', title: 'You', ...(liveSteering ? { continuesTurn: true } : {}),
       content: input.filter((part) => part.type === 'text').map((part) => part.text).join('\n'),
       images: input.flatMap((part) => part.type === 'image' ? [{ name: 'Image', mediaType: part.mimeType, url: `data:${part.mimeType};base64,${part.data}` }] : []),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), createdAtMs: Date.now() })
     accepted?.()
     this.publish(chat)
     try {
+      await this.starting.get(id)?.catch(() => undefined)
+      if (!this.active) throw new Error('Agent chats is unavailable')
       const options = chat.remote ? undefined : await this.promptOptions(id, chat.summary.cwd)
       if (!this.active) throw new Error('Agent chats is unavailable')
       const outcome = options
@@ -371,7 +374,7 @@ export class AgentChats {
         : await provider.steer(chat.summary.providerSessionId, input)
       if (outcome === 'promptRequired') {
         // Keep the message visible until it starts the next turn.
-        await this.starting.get(id)
+        await this.starting.get(id)?.catch(() => undefined)
         await this.send(id, input, chat.permissionMode, chat.remote ? {} : { messageId })
       }
     } catch (error) {

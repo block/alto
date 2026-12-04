@@ -87,44 +87,77 @@ export class SteerQueue {
   private readonly listeners = new Set<() => void>()
   private readonly disposeEvents: (() => void) | undefined
   private disposeState: (() => void) | undefined
-  private lastQueue: unknown
+  private readonly watchedThreads = new Map<string, number>()
+  private readonly lastQueues = new Map<string, unknown>()
+  private readonly generations = new Map<string, number>()
   private scopedThreadId: string | undefined
-  private generation = 0
   private readonly hiddenIds = new Map<string, string>()
 
   constructor(private readonly host?: ClientHostService) {
     this.disposeState = host?.subscribe(() => {
-      if (!this.scopedThreadId || !isAgentChatId(this.scopedThreadId)) return
-      const chat = host.snapshot().snapshot?.extensions[agentChatStateKey(this.scopedThreadId)] as unknown as AgentChat | undefined
-      if (!chat || chat.queue === this.lastQueue) return
-      this.lastQueue = chat.queue
-      const threadId = this.scopedThreadId
-      // Removed or delivering entries stay hidden until the server drops them,
-      // and a message being steered keeps its state, so a chat update cannot
-      // bring back an entry or re-enable controls for one in flight.
-      const local = new Map(this.messages.map((message) => [message.id, message]))
-      const remote = chat.queue ?? []
-      const remoteIds = new Set(remote.map((entry) => entry.id))
-      for (const [id, hiddenThreadId] of this.hiddenIds) {
-        if (hiddenThreadId === threadId && !remoteIds.has(id)) this.hiddenIds.delete(id)
+      let changed = false
+      for (const threadId of this.trackedThreadIds()) {
+        if (!isAgentChatId(threadId)) continue
+        if (this.syncAgentThread(threadId)) changed = true
       }
-      this.messages = [...this.messages.filter((message) => message.threadId !== threadId),
-        ...remote.filter((entry) => !this.hiddenIds.has(entry.id)).map((entry) => ({
-          ...entry, threadId, state: local.get(entry.id)?.state === 'steering' ? 'steering' as const : 'queued' as const,
-        }))]
-      this.emit()
+      if (changed) this.emit()
     })
     this.disposeEvents = host?.onEvent((event) => {
-      if (event.type === 'snapshot' && this.scopedThreadId) {
-        void this.refresh(this.scopedThreadId)
+      if (event.type === 'snapshot') {
+        let changed = false
+        for (const threadId of this.trackedThreadIds()) {
+          if (isAgentChatId(threadId) && this.syncAgentThread(threadId)) changed = true
+          void this.refresh(threadId)
+        }
+        if (changed) this.emit()
         return
       }
       if (
         event.type === 'codex.notification'
         && event.payload.method === 'thread/queue/changed'
-        && event.payload.params?.threadId === this.scopedThreadId
-      ) void this.refresh(this.scopedThreadId)
+        && typeof event.payload.params?.threadId === 'string'
+        && (
+          this.watchedThreads.has(event.payload.params.threadId)
+          || this.messages.some((message) => message.threadId === event.payload.params?.threadId)
+        )
+      ) void this.refresh(event.payload.params.threadId)
     })
+  }
+
+  private trackedThreadIds(): Set<string> {
+    const ids = new Set<string>(this.watchedThreads.keys())
+    for (const message of this.messages) ids.add(message.threadId)
+    return ids
+  }
+
+  private syncAgentThread(threadId: string): boolean {
+    const chat = this.host?.snapshot().snapshot?.extensions[agentChatStateKey(threadId)] as unknown as AgentChat | undefined
+    if (!chat) return false
+    if (this.lastQueues.has(threadId) && chat.queue === this.lastQueues.get(threadId)) return false
+    this.lastQueues.set(threadId, chat.queue)
+    // Removed or delivering entries stay hidden until the server drops them,
+    // and a message being steered keeps its state, so a chat update cannot
+    // bring back an entry or re-enable controls for one in flight.
+    const local = new Map(this.messages.map((message) => [message.id, message]))
+    const remote = chat.queue ?? []
+    const remoteIds = new Set(remote.map((entry) => entry.id))
+    for (const [id, hiddenThreadId] of this.hiddenIds) {
+      if (hiddenThreadId === threadId && !remoteIds.has(id)) this.hiddenIds.delete(id)
+    }
+    const nextForThread: QueuedSteerMessage[] = remote
+      .filter((entry) => !this.hiddenIds.has(entry.id))
+      .map((entry) => ({
+        ...entry,
+        threadId,
+        state: local.get(entry.id)?.state === 'steering' ? 'steering' as const : 'queued' as const,
+      }))
+    const hadLocal = this.messages.some((message) => message.threadId === threadId)
+    if (!hadLocal && nextForThread.length === 0) return false
+    this.messages = [
+      ...this.messages.filter((message) => message.threadId !== threadId),
+      ...nextForThread,
+    ]
+    return true
   }
 
   private call(method: string, payload: JsonValue): Promise<JsonValue> {
@@ -140,11 +173,48 @@ export class SteerQueue {
 
   snapshot = (): readonly QueuedSteerMessage[] => this.messages
 
+  watch(threadId: string | undefined): () => void {
+    if (!threadId) return () => {}
+    const count = this.watchedThreads.get(threadId) ?? 0
+    this.watchedThreads.set(threadId, count + 1)
+    if (count === 0) {
+      this.lastQueues.delete(threadId)
+      if (isAgentChatId(threadId) && this.syncAgentThread(threadId)) this.emit()
+      void this.refresh(threadId)
+    }
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      const current = this.watchedThreads.get(threadId) ?? 0
+      if (current <= 1) {
+        this.watchedThreads.delete(threadId)
+        this.lastQueues.delete(threadId)
+      } else {
+        this.watchedThreads.set(threadId, current - 1)
+      }
+    }
+  }
+
   scopeTo(threadId: string | undefined): void {
     if (threadId === this.scopedThreadId) return
+    if (this.scopedThreadId) {
+      const current = this.watchedThreads.get(this.scopedThreadId) ?? 0
+      if (current <= 1) {
+        this.watchedThreads.delete(this.scopedThreadId)
+        this.lastQueues.delete(this.scopedThreadId)
+      } else {
+        this.watchedThreads.set(this.scopedThreadId, current - 1)
+      }
+    }
     this.scopedThreadId = threadId
-    this.lastQueue = undefined
-    if (threadId) void this.refresh(threadId)
+    if (threadId) {
+      const count = this.watchedThreads.get(threadId) ?? 0
+      this.watchedThreads.set(threadId, count + 1)
+      this.lastQueues.delete(threadId)
+      if (isAgentChatId(threadId) && this.syncAgentThread(threadId)) this.emit()
+      void this.refresh(threadId)
+    }
   }
 
   async enqueue(threadId: string, draft: ComposerDraft): Promise<void> {
@@ -329,8 +399,13 @@ export class SteerQueue {
   }
 
   dispose(): void {
-    this.generation += 1
+    for (const [threadId, generation] of this.generations) {
+      this.generations.set(threadId, generation + 1)
+    }
+    this.watchedThreads.clear()
+    this.lastQueues.clear()
     this.hiddenIds.clear()
+    this.scopedThreadId = undefined
     this.disposeEvents?.()
     this.disposeState?.()
     this.listeners.clear()
@@ -340,7 +415,8 @@ export class SteerQueue {
     threadId: string | undefined,
   ): Promise<readonly QueuedSteerMessage[] | undefined> {
     if (!this.host || !threadId) return undefined
-    const generation = ++this.generation
+    const generation = (this.generations.get(threadId) ?? 0) + 1
+    this.generations.set(threadId, generation)
     try {
       const value = await this.call(STEER_QUEUE_LIST, { threadId })
       const remote = Array.isArray(value)
@@ -349,14 +425,19 @@ export class SteerQueue {
             return message ? [message] : []
           })
         : []
-      if (generation !== this.generation) return remote
+      if (generation !== this.generations.get(threadId)) return remote
       const remoteIds = new Set(remote.map((message) => message.id))
       for (const [id, hiddenThreadId] of this.hiddenIds) {
         if (hiddenThreadId === threadId && !remoteIds.has(id)) this.hiddenIds.delete(id)
       }
+      const local = new Map(this.messages.map((message) => [message.id, message]))
       this.messages = [
         ...this.messages.filter((message) => message.threadId !== threadId),
-        ...remote.filter((message) => !this.hiddenIds.has(message.id)),
+        ...remote
+          .filter((message) => !this.hiddenIds.has(message.id))
+          .map((message) => local.get(message.id)?.state === 'steering'
+            ? { ...message, state: 'steering' as const }
+            : message),
       ]
       this.emit()
       return remote
@@ -499,6 +580,7 @@ interface SteerSessionSnapshot {
   turn: ClientSessionSnapshot['turn']['tag']
   connected: boolean
   canSteer: boolean
+  steerMode?: 'live' | 'interrupt'
   codexStatus: string | undefined
 }
 
@@ -508,6 +590,7 @@ function steerSessionSnapshot(state: ClientSessionSnapshot): SteerSessionSnapsho
     turn: state.turn.tag,
     connected: state.connected,
     canSteer: state.canSteer !== false,
+    ...(state.steerMode ? { steerMode: state.steerMode } : {}),
     codexStatus: state.providerId && state.providerId !== 'codex' ? 'ready' : state.harness?.codex.status,
   }
 }
@@ -516,7 +599,8 @@ function steerSessionSnapshotEqual(
   left: SteerSessionSnapshot,
   right: SteerSessionSnapshot,
 ): boolean {
-  return left.canSteer === right.canSteer && left.threadId === right.threadId
+  return left.canSteer === right.canSteer && left.steerMode === right.steerMode
+    && left.threadId === right.threadId
     && left.turn === right.turn
     && left.connected === right.connected
     && left.codexStatus === right.codexStatus
@@ -542,7 +626,7 @@ export function SteerSurface({
   const [savingId, setSavingId] = useState<string>()
   const [editError, setEditError] = useState<string>()
 
-  useEffect(() => queue.scopeTo(state.threadId), [state.threadId, queue])
+  useEffect(() => queue.watch(state.threadId), [state.threadId, queue])
 
   useEffect(() => {
     if (editingId && !messages.some((message) => message.id === editingId && !parseSourceEditPrompt(message.draft.text))) {
@@ -722,7 +806,11 @@ export function SteerSurface({
             className="steer-now"
             type="button"
             disabled={!state.canSteer || message.state === 'steering' || state.turn !== 'running'}
-            title={state.canSteer ? "Add this message to the active turn" : "This agent supports queued messages; live steering is unavailable"}
+            title={!state.canSteer
+              ? 'This agent supports queued messages; live steering is unavailable'
+              : state.steerMode === 'interrupt'
+                ? 'Interrupt the active turn and send this message'
+                : 'Add this message to the active turn'}
             onClick={() => void steer(message.id)}
           >
             <CornerUpRight size={15} />

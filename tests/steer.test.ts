@@ -419,8 +419,12 @@ describe('steer queue ordering', () => {
           throw new Error(`unexpected method: ${method}`)
         }),
       } as unknown as ClientHostService
-      const publish = (queue: Array<{ id: string; draft: ClientDraft }>, turn = 'running') => {
-        extensions[agentChatStateKey(threadId)] = { summary: { id: threadId }, turn, activities: [], queue }
+      const publish = (
+        queue: Array<{ id: string; draft: ClientDraft }>,
+        turn = 'running',
+        targetThreadId = threadId,
+      ) => {
+        extensions[agentChatStateKey(targetThreadId)] = { summary: { id: targetThreadId }, turn, activities: [], queue }
         listeners.forEach((listener) => listener())
       }
       return { host, publish, finishDelete: () => finishDelete?.(), finishSteer: () => finishSteer?.() }
@@ -459,6 +463,31 @@ describe('steer queue ordering', () => {
       f.finishSteer()
       await steering
       expect(queue.snapshot()).toEqual([])
+    })
+
+    it('clears delivered queued messages even when another ACP pane is mounted after it', async () => {
+      const otherThreadId = 'acp-22222222-2222-2222-2222-222222222222'
+      const f = acpHost()
+      const queue = new SteerQueue(f.host)
+      const stopFirst = queue.watch(threadId)
+      const stopSecond = queue.watch(otherThreadId)
+      try {
+        f.publish([{ id: 'one', draft: draft('First') }], 'running', threadId)
+        f.publish([{ id: 'other', draft: draft('Other') }], 'running', otherThreadId)
+        expect(queue.snapshot().map((message) => [message.threadId, message.id])).toEqual([
+          [threadId, 'one'],
+          [otherThreadId, 'other'],
+        ])
+        // The server dequeues the first chat's message when its turn completes.
+        f.publish([], 'running', threadId)
+        expect(queue.snapshot().map((message) => [message.threadId, message.id])).toEqual([
+          [otherThreadId, 'other'],
+        ])
+      } finally {
+        stopFirst()
+        stopSecond()
+        queue.dispose()
+      }
     })
   })
 })

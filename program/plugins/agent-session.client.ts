@@ -206,11 +206,15 @@ export class AgentSessionService implements ClientSessionService {
       const config = this.configuration
       const model = config.find((option) => option.category === 'model')
       const effort = config.find((option) => option.category === 'thought_level')
+      const canLiveSteer = provider?.capabilities.steering === true
+      const canInterruptSteer = !canLiveSteer && provider?.capabilities.interruptSteering === true
       this.state = {
         ...common, ...(provider?.remoteLocation ? { remoteLocation: provider.remoteLocation } : {}), ...(remoteWorkspaceName ? { remoteWorkspaceName } : {}), ...(chat?.remote?.workspace ? { remoteWorkspace: chat.remote.workspace } : {}), threadId: this.threadId, canAcceptDirectInput: true, models: this.models,
         connected: common.connected && (!chat?.remote || chat.remote.state === 'connected'),
         agentConfig: config, ...(chat?.plan ? { agentPlan: chat.plan } : {}), ...(chat?.usage ? { agentUsage: chat.usage } : {}), ...(chat?.commands ? { agentCommands: chat.commands } : {}),
-        canSteer: provider?.capabilities.steering === true, acceptsImages: provider?.capabilities.images === true,
+        canSteer: canLiveSteer || canInterruptSteer,
+        ...(canInterruptSteer ? { steerMode: 'interrupt' as const } : canLiveSteer ? { steerMode: 'live' as const } : {}),
+        acceptsImages: provider?.capabilities.images === true,
         canLoadModels: !chat && !this.threadId && isLocalDiscoverableAcpProvider(provider),
         session: { workspace, permissionMode: this.permissionMode ?? chat?.permissionMode ?? native.session.permissionMode, ...(model ? { model: model.currentValue } : {}), ...(effort ? { effort: effort.currentValue } : {}) },
         remoteStarting,

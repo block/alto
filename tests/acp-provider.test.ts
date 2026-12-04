@@ -445,4 +445,29 @@ describe('Claude ACP extensions', () => {
       finish({ stopReason: 'end_turn' })
     } finally { await provider.stop() }
   })
+
+  it('steers by cancelling the active turn when an ACP agent does not advertise live steering', async () => {
+    let finish!: (value: acp.PromptResponse) => void
+    let cancelled = false
+    const agent = acp.agent()
+      .onRequest('initialize', () => ({ protocolVersion: acp.PROTOCOL_VERSION }))
+      .onRequest('session/new', () => ({ sessionId: 'root' }))
+      .onNotification('session/cancel', () => {
+        cancelled = true
+        finish({ stopReason: 'cancelled' })
+      })
+      .onRequest('session/prompt', () => new Promise<acp.PromptResponse>((resolve) => { finish = resolve }))
+    const provider = new AcpProcessProvider({ id: 'gemini', label: 'Gemini', command: 'unused', openConnection: directConnection(agent) })
+    const events: AgentEvent[] = []
+    provider.subscribe((event) => events.push(event))
+    try {
+      await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+      expect(provider.snapshot().capabilities).toMatchObject({ steering: false, interruptSteering: true })
+      await provider.prompt('root', [{ type: 'text', text: 'Start' }])
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+      expect(await provider.steer('root', [{ type: 'text', text: 'Pivot' }])).toBe('promptRequired')
+      expect(cancelled).toBe(true)
+      expect(events).toContainEqual(expect.objectContaining({ type: 'turn.completed', stopReason: 'cancelled' }))
+    } finally { await provider.stop() }
+  })
 })

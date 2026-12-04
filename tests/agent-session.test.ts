@@ -1154,6 +1154,26 @@ it('enables and routes live steering only for an agent that advertises it', asyn
   } finally { f.session.dispose() }
 })
 
+it('enables interrupt steering when an ACP provider advertises interruptSteering without live steering', async () => {
+  const f = fixture()
+  try {
+    f.extensions['agent-chats'] = {
+      providers: [{ id: 'gemini', label: 'Gemini', capabilities: { images: true, steering: false, interruptSteering: true } }],
+      threads: [],
+    } as unknown as JsonValue
+    f.update()
+    f.session.setProvider('gemini')
+    await f.session.send(draft)
+    expect(f.session.snapshot().canSteer).toBe(true)
+    expect(f.session.snapshot().steerMode).toBe('interrupt')
+    await f.session.steer({ ...draft, text: 'Interrupt and pivot' })
+    expect(f.call).toHaveBeenLastCalledWith('agent-chats.steer', {
+      id: 'acp-22222222-2222-2222-2222-222222222222',
+      input: [{ type: 'text', text: 'Interrupt and pivot' }],
+    })
+  } finally { f.session.dispose() }
+})
+
 it('keeps native turn and project state out of ACP while retaining shared history', async () => {
   const f = fixture()
   try {

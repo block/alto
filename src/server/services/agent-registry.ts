@@ -14,6 +14,8 @@ export interface AgentProviderCapabilities {
   /** Whether users can choose permission modes. Defaults to true when omitted. */
   permissionModes?: boolean
   steering?: boolean
+  /** Whether steering works by interrupting the active turn and starting the next turn. */
+  interruptSteering?: boolean
   durableSession?: boolean
   subagents?: boolean
 }

@@ -145,6 +145,7 @@ export class AcpProcessProvider implements AgentProvider {
     mcpServers: false,
     sessionHistory: false,
     sessionModes: false,
+    interruptSteering: true,
   }
   private sessions = new Map<string, AcpSessionRecord>()
   private readonly replayUpdates = new Map<string, acp.SessionNotification[]>()
@@ -302,10 +303,17 @@ export class AcpProcessProvider implements AgentProvider {
   }
 
   async steer(sessionId: string, input: AgentPromptPart[], options?: AgentPromptOptions): Promise<'injected' | 'promptRequired'> {
-    if (!this.capabilities.steering) throw new Error('This agent does not support live steering')
     if (!this.sessions.has(sessionId)) throw new Error('Unknown ACP session')
     if (!input.length) throw new Error('Write a message first')
     if (input.some((part) => part.type === 'image') && !this.capabilities.images) throw new Error('This agent does not support images')
+    if (!this.capabilities.steering) {
+      if (this.activeTurns.has(sessionId)) {
+        const completion = this.completions.get(sessionId)
+        await this.cancel(sessionId)
+        await completion
+      }
+      return 'promptRequired'
+    }
     if (!this.activeTurns.has(sessionId)) return 'promptRequired'
     const session = this.sessions.get(sessionId)!
     const context = options?.additionalContext
@@ -535,6 +543,7 @@ export class AcpProcessProvider implements AgentProvider {
       sessionList: advertised?.sessionCapabilities?.list !== undefined,
       sessionModes: false,
       steering: isRecord(initialized._meta?.steering) && initialized._meta.steering.supported === true,
+      interruptSteering: true,
       subagents: supportsChildren(initialized._meta),
     }
     this.version = initialized.agentInfo?.version ?? undefined
