@@ -693,6 +693,7 @@ export function ConversationSurface({
               {...(CodeBlock ? { codeBlock: CodeBlock } : {})}
               {...(FileReviewAction ? { reviewAction: FileReviewAction } : {})}
               session={session}
+              overlays={ui.overlays}
               visible={activityVisible}
             />
           </MarkdownMathProvider>

@@ -1912,6 +1912,24 @@ pre.activity-content {
   margin: 0 0 10px;
 }
 
+.activity-image-trigger {
+  display: block;
+  width: min(calc(var(--space-3) * 20), 100%);
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  line-height: 0;
+  cursor: zoom-in;
+}
+
+.activity-image-trigger:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
 .activity-images img {
   display: block;
   width: min(240px, 100%);
@@ -1920,6 +1938,124 @@ pre.activity-content {
   border: 1px solid var(--border-soft);
   border-radius: 12px;
   background: var(--panel-soft);
+  transition: border-color 140ms ease, filter 140ms ease;
+}
+
+.activity-image-trigger img {
+  width: 100%;
+}
+
+.activity-image-trigger:hover img {
+  border-color: var(--border-strong);
+  filter: brightness(1.02);
+}
+
+.activity-image-lightbox-overlay {
+  --lightbox-pad: var(--space-4);
+  z-index: 140;
+  padding: var(--lightbox-pad);
+  background: var(--ui-scrim);
+  animation: program-modal-fade 140ms ease-out;
+}
+
+.activity-image-lightbox {
+  width: fit-content;
+  min-width: min(var(--overview-group-width), 100%);
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: program-modal-enter 160ms cubic-bezier(0.2, 0.72, 0.2, 1);
+}
+
+.activity-image-lightbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex: none;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--ui-divider);
+}
+
+.activity-image-lightbox-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-strong);
+  font: var(--ui-weight) var(--ui-size) / var(--ui-line) var(--ui-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-image-lightbox-controls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-1);
+}
+
+.activity-image-lightbox-count {
+  padding: 0 var(--space-1);
+  color: var(--ui-text-secondary);
+  font-size: var(--type-supporting);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-image-lightbox-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  place-items: center;
+  padding: var(--space-3);
+  background: var(--ui-surface-inset);
+}
+
+.activity-image-lightbox-stage:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+
+.activity-image-lightbox-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: calc(100vw - (2 * var(--lightbox-pad)) - (2 * var(--space-3)) - var(--space-1));
+  max-height: calc(100dvh - (2 * var(--lightbox-pad)) - (2 * var(--space-3)) - var(--control-topbar) - var(--space-1));
+  object-fit: contain;
+  border-radius: var(--radius-row);
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.activity-image-lightbox.is-zoomed .activity-image-lightbox-stage {
+  place-items: safe center;
+}
+
+.activity-image-lightbox.is-zoomed .activity-image-lightbox-image {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+@media (max-width: 600px) {
+  .activity-image-lightbox-overlay {
+    --lightbox-pad: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-images img,
+  .activity-image-lightbox-overlay,
+  .activity-image-lightbox {
+    animation: none;
+    transition: none;
+  }
 }
 
 .activity-attachments {

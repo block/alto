@@ -17,9 +17,12 @@ import {
   User,
   Wrench,
 } from 'lucide-react'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import type { ClientOverlays } from '../../../src/client/plugin-api.js'
+import type { ChatImage } from '../../../src/shared/protocol.js'
 import { withAsyncQuestionAnswers } from './async-question-model.js'
 import { AsyncQuestionRequest } from './async-question.js'
+import { ImageLightbox } from './image-lightbox.js'
 import type { TurnIntervention } from './turn-intervention.js'
 import { MessageMarkdown } from './markdown.js'
 import { WorkingShimmer, WorkingShimmerContext } from './working-shimmer.js'
@@ -808,6 +811,7 @@ export function ActivityCard({
   codeBlock,
   reviewAction,
   session,
+  onOpenImage,
   visible = true,
 }: {
   item: ActivityItem
@@ -819,6 +823,7 @@ export function ActivityCard({
   codeBlock?: import('react').ComponentType<MarkdownCodeBlockProps> | undefined
   reviewAction?: ComponentType<FileReviewActionProps> | undefined
   session?: ClientSessionService | undefined
+  onOpenImage?: ((images: readonly ChatImage[], index: number, trigger: HTMLElement) => void) | undefined
   visible?: boolean
 }): ReactNode {
   const [expanded, setExpanded] = useState(
@@ -920,9 +925,21 @@ export function ActivityCard({
         <>
           {item.images && item.images.length > 0 && (
             <div className="activity-images">
-              {item.images.map((image, index) => (
-                <img src={image.url} alt={image.name} key={`${image.name}:${index}`} />
-              ))}
+              {item.images.map((image, index) => {
+                const label = image.name.trim() || 'Sent image'
+                return (
+                  <button
+                    className="activity-image-trigger"
+                    type="button"
+                    aria-label={`Enlarge ${label}`}
+                    title={`Enlarge ${label}`}
+                    onClick={(event) => onOpenImage?.(item.images!, index, event.currentTarget)}
+                    key={`${image.name}:${index}`}
+                  >
+                    <img src={image.url} alt={image.name} />
+                  </button>
+                )
+              })}
             </div>
           )}
           {item.attachments && item.attachments.length > 0 && (
@@ -1161,6 +1178,7 @@ function ActivityTurn({
   reviewAction,
   session,
   completedFileItems,
+  onOpenImage,
   visible,
 }: {
   items: ActivityItem[]
@@ -1173,6 +1191,7 @@ function ActivityTurn({
   reviewAction?: ComponentType<FileReviewActionProps> | undefined
   session?: ClientSessionService | undefined
   completedFileItems?: ActivityItem[] | undefined
+  onOpenImage?: ((images: readonly ChatImage[], index: number, trigger: HTMLElement) => void) | undefined
   visible: boolean
 }): ReactNode {
   const phasedFinalAgents = items.filter((item) => (
@@ -1258,7 +1277,7 @@ function ActivityTurn({
 
   return (
     <section className={`activity-turn ${active ? 'activity-turn-running' : 'activity-turn-completed'}${latest ? ' activity-turn-latest' : ''}${stopped ? ' activity-turn-stopped' : ''}${hasLiveTrace ? ' activity-turn-live-trace' : ''}`}>
-      {prompts.map((item) => <MemoizedActivityCard item={item} markdown={markdown} codeBlock={codeBlock} visible={visible} key={item.id} />)}
+      {prompts.map((item) => <MemoizedActivityCard item={item} markdown={markdown} codeBlock={codeBlock} onOpenImage={onOpenImage} visible={visible} key={item.id} />)}
       <button
         className={`activity-turn-summary${active || !expandable ? ' activity-turn-summary-static' : ''}`}
         type="button"
@@ -1307,6 +1326,7 @@ function ActivityTurn({
                       codeBlock={codeBlock}
                       reviewAction={reviewAction}
                       session={session}
+                      onOpenImage={onOpenImage}
                       key={entry.item.id}
                     />
                   )
@@ -1325,6 +1345,7 @@ function ActivityTurn({
               codeBlock={codeBlock}
               reviewAction={reviewAction}
               session={session}
+              onOpenImage={onOpenImage}
             />
           </div>
         )
@@ -1352,6 +1373,7 @@ function ActivityTurn({
               codeBlock={codeBlock}
               reviewAction={reviewAction}
               session={session}
+              onOpenImage={onOpenImage}
               key={item.id}
             />
           ))}
@@ -1376,6 +1398,7 @@ export function ActivityTimeline({
   loadEarlier,
   reviewAction,
   session,
+  overlays,
   visible = true,
 }: {
   items: ActivityItem[]
@@ -1390,8 +1413,30 @@ export function ActivityTimeline({
   loadEarlier?: (() => Promise<void>) | undefined
   reviewAction?: ComponentType<FileReviewActionProps> | undefined
   session?: ClientSessionService | undefined
+  overlays?: ClientOverlays | undefined
   visible?: boolean
 }): ReactNode {
+  const [enlargedImages, setEnlargedImages] = useState<{
+    images: readonly ChatImage[]
+    index: number
+    trigger: HTMLElement | null
+  } | undefined>(undefined)
+  const openImage = useCallback((images: readonly ChatImage[], index: number, trigger: HTMLElement) => {
+    setEnlargedImages({ images, index, trigger })
+  }, [])
+  const closeImage = useCallback(() => setEnlargedImages(undefined), [])
+  const setImageIndex = useCallback((index: number) => {
+    setEnlargedImages((current) => current ? { ...current, index } : undefined)
+  }, [])
+
+  useEffect(() => {
+    setEnlargedImages(undefined)
+  }, [windowKey])
+
+  useEffect(() => {
+    if (!visible) setEnlargedImages(undefined)
+  }, [visible])
+
   const previousTurns = useRef<{ key: string; turns: ActivityItem[][] } | undefined>(undefined)
   const turns = useMemo(() => {
     const prior = previousTurns.current?.key === windowKey
@@ -1487,11 +1532,22 @@ export function ActivityTimeline({
             reviewAction={reviewAction}
             session={session}
             completedFileItems={completedFiles.get(turn[0]?.id ?? '')}
+            onOpenImage={openImage}
             visible={visible}
             key={turn[0]?.id}
           />
         )
       })}
+      {enlargedImages && (
+        <ImageLightbox
+          images={enlargedImages.images}
+          index={enlargedImages.index}
+          onIndexChange={setImageIndex}
+          overlays={overlays}
+          returnFocusTo={enlargedImages.trigger}
+          onClose={closeImage}
+        />
+      )}
     </>
   )
 }
