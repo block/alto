@@ -41,6 +41,7 @@
     "diff": "^9.0.0",
     "esbuild": "^0.28.2",
     "express": "^5.1.0",
+    "jsonc-parser": "3.3.1",
     "katex": "^0.18.4",
     "lucide-react": "^1.31.0",
     "mermaid": "^11.17.0",

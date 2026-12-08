@@ -4,8 +4,8 @@ import { Context } from 'cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import acpPlugin, { AcpProcessProvider, type AcpProcessProviderOptions } from '../program/plugins/acp-provider.js'
+import acpProvidersPlugin from '../program/plugins/acp-providers.js'
 import { configOptions } from '../program/plugins/acp-format.js'
-import { initialAgentConfig } from '../program/plugins/agent-model-options.js'
 import { entriesOf, parseProgramProfile } from '../src/server/program-profile.js'
 import { agentRegistryPlugin, type AgentEvent } from '../src/server/services/agent-registry.js'
 
@@ -24,15 +24,15 @@ const setupHint = 'Run `gemini` in a terminal to sign in, then select Gemini aga
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
 
-function fixture(agent: acp.AgentApp) {
+function fixture(agent: acp.AgentApp, options: Partial<Pick<AcpProcessProviderOptions, 'id' | 'prepareGeminiReasoning' | 'command'>> = {}, authenticateWithGeminiKey = false) {
   const provider = new AcpProcessProvider({
-    id: 'gemini', label: 'Gemini', command: 'unused', setupHint,
+    id: 'gemini', label: 'Gemini', command: 'gemini', setupHint, ...options,
     openConnection: client => {
       const toAgent = new TransformStream<Uint8Array>()
       const toClient = new TransformStream<Uint8Array>()
       const remote = agent.connect(acp.ndJsonStream(toClient.writable, toAgent.readable))
       const connection = client.connect(acp.ndJsonStream(toAgent.writable, toClient.readable))
-      return { connection, close: () => { connection.close(); remote.close() } }
+      return { connection, authenticateWithGeminiKey, close: () => { connection.close(); remote.close() } }
     },
   })
   cleanup.push(() => provider.stop())
@@ -50,27 +50,117 @@ function gemini() {
 }
 
 describe('Gemini ACP integration', () => {
-  it('registers Gemini lazily in the default profile and unloads only its provider', async () => {
+  it('registers the native Antigravity provider without starting a session or fabricating a catalog', async () => {
     const profile = parseProgramProfile(readFileSync(new URL('../program/cordis.json', import.meta.url), 'utf8'))
     const entry = entriesOf(profile).find(({ entry }) => entry.id === 'gemini-acp')!.entry
     expect(entry).toMatchObject({ enabled: true, module: 'plugins/acp-provider.ts', config: {
-      id: 'gemini', label: 'Gemini', command: 'gemini', args: ['--acp'], env: { GEMINI_CLI_NO_RELAUNCH: 'true' },
+      id: 'gemini', command: 'agy', args: ['acp', '--process-per-session'],
     } })
+    expect(entriesOf(profile).find(({ entry }) => entry.id === 'gemini-vertex-acp')).toBeUndefined()
+    const providersEntry = entriesOf(profile).find(({ entry }) => entry.id === 'acp-providers')!.entry
+    expect(providersEntry).toMatchObject({ enabled: true, module: 'plugins/acp-providers.ts' })
     const root = new Context()
     const registry = await root.plugin(agentRegistryPlugin)
     cleanup.push(() => registry.dispose())
+    const host = await root.plugin(acpProvidersPlugin)
+    cleanup.push(() => host.dispose())
     const fiber = await root.plugin(acpPlugin, entry.config as unknown as AcpProcessProviderOptions)
     cleanup.push(() => fiber.dispose())
     const provider = root.agents.provider('gemini').snapshot()
     expect(provider).toMatchObject({
-      label: 'Gemini', protocol: 'acp', status: 'stopped', activeSessionIds: [],
-      configOptions: [{ id: '__model', category: 'model', currentValue: 'default', options: expect.arrayContaining([
-        { value: 'gemini-4-argon', name: 'Gemini 4 Argon' },
-      ]) }],
+      protocol: 'acp', status: 'stopped', activeSessionIds: [], configOptions: [],
     })
-    expect(provider.configOptions).toEqual(initialAgentConfig('gemini'))
+    const external = await root.plugin({
+      inject: ['acpProviders'],
+      apply: (ctx) => {
+        ctx.acpProviders.register(ctx, {
+          id: 'gemini-vertex',
+          label: 'Gemini (Vertex)',
+          command: 'agy',
+          args: ['acp', '--process-per-session'],
+        })
+      },
+    })
+    cleanup.push(() => external.dispose())
+    expect(root.agents.provider('gemini-vertex').snapshot()).toMatchObject({
+      protocol: 'acp', status: 'stopped', activeSessionIds: [], configOptions: [],
+    })
+    await external.dispose()
+    expect(() => root.agents.provider('gemini-vertex')).toThrow()
     await fiber.dispose()
     expect(() => root.agents.provider('gemini')).toThrow()
+  })
+
+  it('retries native Antigravity discovery with an advertised API-key method only if authentication is required', async () => {
+    const model = { id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'carbon-pro',
+      options: [{ value: 'carbon-pro', name: 'Gemini 4 Carbon' }] } satisfies acp.SessionConfigOption
+    const effort = { id: 'effort', name: 'Thinking level', type: 'select', category: 'thought_level', currentValue: 'low',
+      options: [{ value: 'low', name: 'Low' }, { value: 'extra', name: 'Extra' }] } satisfies acp.SessionConfigOption
+    let ready = false
+    const calls: string[] = []
+    const agent = acp.agent({ name: 'antigravity' })
+      .onRequest('initialize', () => ({ protocolVersion: 1, agentCapabilities: {},
+        authMethods: [{ id: 'gemini-api-key', name: 'Gemini API key' }] }))
+      .onRequest('authenticate', ctx => { calls.push(ctx.params.methodId); ready = true; return {} })
+      .onRequest('session/new', () => {
+        calls.push('session/new')
+        if (!ready) throw acp.RequestError.authRequired()
+        return { sessionId: 'native', configOptions: [model, effort] }
+      })
+      .onRequest('session/set_config_option', ctx => {
+        calls.push(`${ctx.params.configId}=${ctx.params.value}`)
+        return { configOptions: [model, { ...effort, currentValue: String(ctx.params.value) }] }
+      })
+    const { provider } = fixture(agent, { command: '/bin/agy' }, true)
+    expect(provider.snapshot().configOptions).toEqual([])
+    const session = await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    expect(session.configOptions).toEqual(configOptions({ configOptions: [model, effort] }))
+    await provider.configure(session.id, 'effort', 'extra')
+    expect(calls).toEqual(['session/new', 'gemini-api-key', 'session/new', 'effort=extra'])
+  })
+
+  it.each(['valid', 'expired', 'unavailable'] as const)('requires the project identity before opening a Vertex session with %s credentials', async state => {
+    const contacted: string[] = []
+    const methods = [{ id: 'oauth-personal', name: 'Google account' }, { id: 'gemini-api-key', name: 'Gemini API key' }]
+    if (state !== 'unavailable') methods.push({ id: 'agent-platform', name: 'Vertex AI' })
+    const agent = acp.agent({ name: 'antigravity' })
+      .onRequest('initialize', () => ({ protocolVersion: 1, agentCapabilities: {}, authMethods: methods }))
+      .onRequest('authenticate', ctx => {
+        contacted.push(ctx.params.methodId)
+        if (state === 'expired') throw new acp.RequestError(-32000, 'Authentication required', { error_subtype: 'invalid_rapt' })
+        return {}
+      })
+      .onRequest('session/new', () => { contacted.push('session/new'); return { sessionId: 'vertex-chat', configOptions: [] } })
+    const { provider } = fixture(agent, { id: 'gemini-vertex', command: 'agy' }, true)
+    expect(provider.snapshot().configOptions).toEqual([])
+    const opened = provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    if (state === 'valid') {
+      await expect(opened).resolves.toMatchObject({ id: 'vertex-chat' })
+      expect(contacted).toEqual(['agent-platform', 'session/new'])
+    } else {
+      await expect(opened).rejects.toThrow(state === 'expired' ? 'gcloud auth application-default login' : 'did not advertise Vertex')
+      expect(contacted).toEqual(state === 'expired' ? ['agent-platform'] : [])
+    }
+  })
+
+  it('keeps a stale Pi Gemini selection out of the picker and allows choosing another model before sending', async () => {
+    const model = { id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'deployment-1',
+      options: [{ value: 'deployment-1', name: 'Gemini 4 Carbon' }, { value: 'other', name: 'Other' }] } satisfies acp.SessionConfigOption
+    const setConfig = vi.fn()
+    const { provider } = fixture(gemini()
+      .onRequest('session/new', () => ({ sessionId: 'pi-chat', configOptions: [model] }))
+      .onRequest('session/set_config_option', ctx => {
+        setConfig(ctx.params.value)
+        return { configOptions: [{ ...model, currentValue: String(ctx.params.value) }] }
+      })
+      .onRequest('session/prompt', () => ({ stopReason: 'end_turn' })), { id: 'pi' })
+    const session = await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    expect(session.configOptions?.[0]?.options).toEqual([{ value: 'other', name: 'Other' }])
+    await expect(provider.prompt(session.id, [{ type: 'text', text: 'Hello' }])).rejects.toThrow('Antigravity')
+    await expect(provider.configure(session.id, model.id, 'deployment-1')).rejects.toThrow('Antigravity')
+    expect(setConfig).not.toHaveBeenCalled()
+    await provider.configure(session.id, model.id, 'other')
+    await expect(provider.prompt(session.id, [{ type: 'text', text: 'Hello' }])).resolves.toMatchObject({ sessionId: session.id })
   })
 
   it('round-trips the legacy model API through the SDK transport and streams through the shared provider', async () => {
@@ -117,6 +207,47 @@ describe('Gemini ACP integration', () => {
     expect(provider.snapshot().capabilities).toMatchObject({ images: true, mcpServers: true, steering: false })
   })
 
+  it('discovers new model IDs for drafts and refreshes the choices of an open legacy session', async () => {
+    const setModel = vi.fn()
+    const { provider, events } = fixture(gemini()
+      .onRequest('session/new', () => ({ sessionId: 'legacy', models, modes }))
+      .onRequest('session/set_model', z.object({ sessionId: z.string(), modelId: z.string() }), ctx => {
+        setModel(ctx.params)
+        if (ctx.params.modelId === 'gemini-test-retired') throw new Error('The model was retired')
+        return {}
+      }))
+    const first = { value: 'gemini-future-one', name: 'Future One' }
+    const retired = { value: 'gemini-test-retired', name: 'Retired' }
+    const next = { value: 'gemini-future-two', name: 'Future Two' }
+    provider.setGeminiModels([first, retired])
+    expect(provider.snapshot()).toMatchObject({
+      status: 'stopped', configOptions: [{ options: expect.arrayContaining([first, retired]) }],
+    })
+
+    const session = await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    expect(session.configOptions?.find(option => option.id === '__model')?.options).toContainEqual(first)
+    await provider.configure(session.id, '__model', first.value)
+    expect(setModel).toHaveBeenCalledWith({ sessionId: session.id, modelId: first.value })
+
+    provider.setGeminiModels([next])
+    const model = provider.snapshot().configOptions?.find(option => option.id === '__model')
+    expect(model).toMatchObject({ currentValue: first.value, options: expect.arrayContaining([
+      next, { value: 'gemini-test-flash', name: 'Flash' },
+    ]) })
+    expect(model?.options).not.toContainEqual(retired)
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'config.updated', sessionId: session.id, configOptions: expect.arrayContaining([model]),
+    }))
+    await expect(provider.configure(session.id, '__model', retired.value)).rejects.toThrow('The model was retired')
+    expect(setModel).toHaveBeenLastCalledWith({ sessionId: session.id, modelId: retired.value })
+    expect(provider.snapshot().configOptions?.find(option => option.id === '__model')).toMatchObject({
+      currentValue: first.value,
+    })
+    expect(provider.snapshot().configOptions?.find(option => option.id === '__model')?.options).not.toContainEqual(retired)
+    await provider.configure(session.id, '__model', next.value)
+    expect(setModel).toHaveBeenLastCalledWith({ sessionId: session.id, modelId: next.value })
+  })
+
   it('resumes the exact saved session and can select Argon through the legacy setter', async () => {
     const load = vi.fn()
     const setModel = vi.fn()
@@ -156,12 +287,57 @@ describe('Gemini ACP integration', () => {
   it('keeps an explicit empty modern catalog authoritative after its discovery session closes', async () => {
     const { provider } = fixture(gemini().onRequest('session/new', () => ({
       sessionId: 'empty', configOptions: [], models, modes,
-    })))
+    })), { prepareGeminiReasoning: async () => {} })
     const session = await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
     expect(session.configOptions).toEqual([])
     await expect(provider.configure(session.id, '__model', 'gemini-4-argon')).rejects.toThrow('Invalid agent configuration')
     await provider.closeSession(session.id)
     expect(provider.snapshot().configOptions).toEqual([])
+  })
+
+  it('forwards a modern agent’s own reasoning choices even when its ID matches the legacy control', async () => {
+    const setConfig = vi.fn()
+    const setModel = vi.fn()
+    const model = { id: '__model', name: 'Model', type: 'select', category: 'model',
+      currentValue: 'gemini-4-carbon', options: [{ value: 'gemini-4-carbon', name: 'Carbon' }] } satisfies acp.SessionConfigOption
+    const nativeReasoning = { id: 'gemini-thinking', name: 'Provider effort', type: 'select', category: 'thought_level',
+      currentValue: 'automatic', options: [{ value: 'automatic', name: 'Automatic' }, { value: 'extended', name: 'Extended' }] } satisfies acp.SessionConfigOption
+    const { provider } = fixture(gemini()
+      .onRequest('session/new', () => ({ sessionId: 'native-reasoning', configOptions: [model, nativeReasoning] }))
+      .onRequest('session/set_config_option', ctx => {
+        setConfig(ctx.params)
+        return { configOptions: [model, { ...nativeReasoning, currentValue: String(ctx.params.value) }] }
+      })
+      .onRequest('session/set_model', z.unknown(), () => { setModel(); return {} }), { prepareGeminiReasoning: async () => {} })
+    const session = await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    expect(session.configOptions?.find(option => option.id === nativeReasoning.id)?.options).toEqual(nativeReasoning.options)
+    await expect(provider.configure(session.id, nativeReasoning.id, 'high')).rejects.toThrow()
+    await provider.configure(session.id, nativeReasoning.id, 'extended')
+    expect(setConfig).toHaveBeenCalledWith({ sessionId: session.id, configId: nativeReasoning.id, value: 'extended' })
+    expect(setModel).not.toHaveBeenCalled()
+  })
+
+  it('sets reasoning on the legacy session and restores the raw model ID for Agent default', async () => {
+    const setModel = vi.fn()
+    const carbon = 'gemini-4-carbon'
+    const { provider } = fixture(gemini()
+      .onRequest('session/new', () => ({ sessionId: 'carbon', models, modes }))
+      .onRequest('session/set_model', z.object({ sessionId: z.string(), modelId: z.string() }), ctx => {
+        setModel(ctx.params)
+        return {}
+      }), { prepareGeminiReasoning: async () => {} })
+    provider.setGeminiModels([{ value: carbon, name: 'Gemini 4 Carbon' }])
+    const session = await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    expect(session.configOptions?.some(option => option.id === 'gemini-thinking')).toBe(false)
+    const initial = await provider.configure(session.id, '__model', carbon)
+    expect(initial.find(option => option.id === 'gemini-thinking')?.currentValue).toBe('default')
+    const changed = await provider.configure(session.id, 'gemini-thinking', 'low')
+    expect(setModel).toHaveBeenLastCalledWith({ sessionId: session.id, modelId: 'gemini-4-carbon-alto-thinking-low' })
+    expect(changed.find(option => option.id === '__model')?.currentValue).toBe(carbon)
+    expect(changed.find(option => option.id === 'gemini-thinking')?.currentValue).toBe('low')
+    expect(provider.snapshot().configOptions?.find(option => option.id === 'gemini-thinking')?.currentValue).toBe('default')
+    await provider.configure(session.id, 'gemini-thinking', 'default')
+    expect(setModel).toHaveBeenLastCalledWith({ sessionId: session.id, modelId: carbon })
   })
 
   it('uses modern setters even when a modern option has the legacy model ID', async () => {
@@ -177,6 +353,10 @@ describe('Gemini ACP integration', () => {
       })
       .onRequest('session/set_model', z.unknown(), () => { setLegacyModel(); return {} }))
     const session = await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    const unadvertised = { value: 'gemini-future-model', name: 'Future Model' }
+    provider.setGeminiModels([unadvertised])
+    expect(provider.snapshot().configOptions).toEqual(session.configOptions)
+    await expect(provider.configure(session.id, '__model', unadvertised.value)).rejects.toThrow('Invalid agent configuration')
     expect(session.configOptions?.[0]?.options).toHaveLength(2)
     await provider.configure(session.id, '__model', 'flash')
     expect(setConfig).toHaveBeenCalledWith({ sessionId: session.id, configId: '__model', value: 'flash' })
@@ -251,6 +431,16 @@ describe('Gemini ACP integration', () => {
   it('retains protocol failures without presenting them as authentication failures', async () => {
     const { provider } = fixture(gemini().onRequest('session/new', () => { throw acp.RequestError.invalidParams() }))
     await expect(provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })).rejects.toMatchObject({ code: -32602 })
+  })
+
+  it('keeps a missing legacy transcript distinct from a native Antigravity connection failure', async () => {
+    const { provider } = fixture(gemini().onRequest('session/load', ctx => {
+      if (ctx.params.sessionId === 'legacy') throw new acp.RequestError(-32002, 'Unknown session')
+      throw new acp.RequestError(-32603, 'Connection timed out')
+    }), { command: 'agy' })
+    const options = { cwd: '/tmp', permissionMode: 'ask' as const }
+    await expect(provider.loadSession('legacy', options)).rejects.toThrow('Alto retains the saved transcript')
+    await expect(provider.loadSession('native', options)).rejects.toMatchObject({ code: -32603, message: 'Connection timed out' })
   })
 
   it('includes setup guidance when the Gemini executable is missing', async () => {

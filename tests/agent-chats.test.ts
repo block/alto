@@ -428,3 +428,37 @@ it('accepts updates without a turn ID and keeps a background child on its origin
   expect(chat.children?.[0]?.activities).toHaveLength(2)
   expect(chat.children?.[0]?.activities.at(-1)).toMatchObject({ content: 'One answer', turnId: 'original' })
 })
+
+it('keeps the recorded transcript when a local agent replays its session on resume', async () => {
+  const f = await fixture()
+  const chat = await f.chats.create('claude', '/tmp/project', 'ask')
+  await f.chats.send(chat.summary.id, [{ type: 'text', text: 'Hello' }], 'ask')
+  const base = { providerId: 'claude', sessionId: chat.summary.providerSessionId, occurredAt: new Date().toISOString() }
+  f.chats.event({ ...base, type: 'turn.started', turnId: 'first' })
+  f.chats.event({ ...base, type: 'message.delta', role: 'agent', messageId: 'answer', content: { type: 'text', text: 'Hi there' } })
+  f.chats.event({ ...base, type: 'turn.completed', turnId: 'first', stopReason: 'end_turn' })
+  const recorded = structuredClone(chat.activities)
+  await f.chats.dispose()
+  f.sessions.clear()
+
+  const restored = new AgentChats(f.agents, f.directory, vi.fn())
+  cleanup.push(() => restored.dispose())
+  await restored.load()
+  f.load.mockImplementationOnce(async (providerId, id, options) => {
+    const replay = { providerId: 'claude', sessionId: id, occurredAt: new Date().toISOString() }
+    restored.event({ ...replay, type: 'session.replay', phase: 'started' })
+    restored.event({ ...replay, type: 'message.delta', role: 'user', messageId: 'u', content: { type: 'text', text: 'Hello' } })
+    restored.event({ ...replay, type: 'message.delta', role: 'user', messageId: 'n', content: { type: 'text', text: '<task-notification>\n<task-id>x</task-id>' } })
+    restored.event({ ...replay, type: 'message.delta', role: 'agent', messageId: 'answer', content: { type: 'text', text: 'Hi there' } })
+    restored.event({ ...replay, type: 'commands.updated', commands: [{ name: 'review', description: 'Review' }] })
+    restored.event({ ...replay, type: 'session.replay', phase: 'finished' })
+    f.sessions.set(providerId, [id])
+    return { id, providerId, cwd: options.cwd, createdAt: new Date().toISOString() }
+  })
+  await restored.send(chat.summary.id, [{ type: 'text', text: 'Continue' }], 'ask')
+  const resumed = await restored.open(chat.summary.id)
+  expect(resumed.activities.slice(0, recorded.length)).toEqual(recorded)
+  expect(resumed.activities.slice(recorded.length)).toMatchObject([{ kind: 'user', content: 'Continue' }])
+  expect(resumed.commands).toEqual([{ name: 'review', description: 'Review' }])
+  expect(resumed.replayIgnored).toBeUndefined()
+})

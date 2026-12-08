@@ -10,12 +10,22 @@ export const AGENT_CHATS_STATE = 'agent-chats'
 export const agentChatStateKey = (id: string): string => `agent-chats.${id}`
 export const isAgentChatId = (id: string): boolean => /^acp-[a-f0-9-]{36}$/.test(id)
 
+/**
+ * A provider starts an agent-initiated turn when its agent works without a
+ * prompt, as Claude does after a background task finishes. A user prompt may
+ * replace such a turn instead of waiting for it.
+ */
+export const AGENT_INITIATED_TURN_PREFIX = 'agent-initiated:'
+export const agentInitiatedTurn = (turnId: string | undefined): boolean => Boolean(turnId?.startsWith(AGENT_INITIATED_TURN_PREFIX))
+
 export interface AgentChat {
   summary: ThreadSummary & { providerId: string; providerSessionId: string }
   permissionMode: PermissionMode
   remote?: { workspaceName?: string; workspace?: RemoteWorkspace; state: 'connecting' | 'connected' | 'disconnected' | 'ended'; message?: string; replaying?: boolean }
   historyLoaded?: boolean
   replaying?: boolean
+  /** A local agent is replaying a session whose transcript Alto already recorded. */
+  replayIgnored?: boolean
   turn: 'idle' | 'sending' | 'running'
   turnPermissionMode?: PermissionMode
   children?: Array<{ task: AgentTask; sessionId: string; kind: 'subagent' | 'background'; activities: ActivityItem[] }>

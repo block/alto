@@ -1,4 +1,5 @@
 import type { AgentConfigOption } from '../../src/server/services/agent-registry.js'
+import { GEMINI_REASONING_ID, geminiReasoningOption } from './gemini-reasoning-options.js'
 
 const claudeEffort: AgentConfigOption = {
   id: 'effort', name: 'Reasoning', category: 'thought_level', currentValue: 'default',
@@ -37,9 +38,17 @@ function customModelConfig(agentId: string, config: AgentConfigOption[]): AgentC
   return config.map(option => option.category === 'model' && option.allowCustom === undefined ? { ...option, allowCustom: true } : option)
 }
 
+export function legacyGeminiCliConfig(): AgentConfigOption[] {
+  return [structuredClone(geminiModel)]
+}
+
+export function isGeminiProvider(id: string | undefined): boolean {
+  return id === 'gemini' || id === 'gemini-vertex'
+}
+
 export function initialAgentConfig(agentId: string, known?: AgentConfigOption[]): AgentConfigOption[] {
   if (known !== undefined) return customModelConfig(agentId, structuredClone(known))
-  if (agentId === 'gemini') return [structuredClone(geminiModel)]
+  if (agentId === 'gemini') return legacyGeminiCliConfig()
   if (agentId !== 'claude') return []
   // Draft choices must not start a remote machine. Validate both the version
   // and effort against the running agent before sending the first prompt.
@@ -67,12 +76,22 @@ export function legacyAgentConfig(agentId: string, config: AgentConfigOption[]):
   return config
 }
 
+export function supportsGeminiThinking(model: AgentConfigOption): boolean {
+  return 'geminiThinking' in model && model.geminiThinking === true
+}
+
 export function draftAgentConfig(agentId: string, config: AgentConfigOption[], selectedModel?: string): AgentConfigOption[] {
-  if (agentId !== 'claude') return config
   config = customModelConfig(agentId, config)
   const model = config.find((option) => option.category === 'model')
   const value = selectedModel ?? model?.currentValue
   const choice = model?.options.find((option) => option.value === value)
+  if (agentId === 'gemini' && model && supportsGeminiThinking(model)) {
+    const effort = config.find((option) => option.id === GEMINI_REASONING_ID)
+    const reasoning = choice && geminiReasoningOption(choice.value, choice.value === model.currentValue ? effort?.currentValue : undefined)
+    const remaining = config.filter((option) => option.id !== GEMINI_REASONING_ID)
+    return reasoning ? [...remaining, reasoning] : remaining
+  }
+  if (agentId !== 'claude') return config
   const family = /^(?:claude-)?(opus|sonnet|haiku)(?:$|[-\[])/i.exec(value ?? '')?.[1]?.toLowerCase()
     ?? /^(?:Claude )?(Opus|Sonnet|Haiku)\b/i.exec(choice?.name ?? '')?.[1]?.toLowerCase()
   const withoutEffort = config.filter((option) => option.category !== 'thought_level')
@@ -92,6 +111,17 @@ export function resolveDraftConfigValue(agentId: string, option: AgentConfigOpti
     if (!value || value.length > 256) return undefined
   }
   if (option.options.some((candidate) => candidate.value === value)) return value
+  if (isGeminiProvider(agentId) && (option.category === 'model' || option.category === 'thought_level')) {
+    // The CLI used public model IDs and xhigh. Antigravity may assign different
+    // wire values to the same displayed choice. Never guess between variants.
+    const normalize = (s: string): string => {
+      const label = s.trim().toLowerCase().replace(/[\s_-]+/g, ' ')
+      return option.category === 'thought_level' && ['xhigh', 'extra high', 'extra'].includes(label) ? 'extra' : label
+    }
+    const label = normalize(value)
+    const matches = option.options.filter(candidate => normalize(candidate.name) === label || normalize(candidate.value) === label)
+    return matches.length === 1 ? matches[0]!.value : matches.length === 0 && custom ? value : undefined
+  }
   if (agentId !== 'claude' || option.category !== 'model') return custom ? value : undefined
 
   // Claude can advertise a generic family name with the exact version in its

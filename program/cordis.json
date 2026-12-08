@@ -35,6 +35,14 @@
           "config": {}
         },
         {
+          "id": "acp-providers",
+          "name": "ACP Providers",
+          "description": "Lets external plugin directories register Agent Client Protocol providers.",
+          "module": "plugins/acp-providers.ts",
+          "enabled": true,
+          "config": {}
+        },
+        {
           "id": "claude-acp",
           "name": "Claude (ACP)",
           "description": "Runs local Claude sessions through Agent Client Protocol.",
@@ -53,20 +61,18 @@
         {
           "id": "gemini-acp",
           "name": "Gemini",
-          "description": "Runs local Gemini chats through Agent Client Protocol.",
+          "description": "Runs local Gemini chats through Antigravity CLI over Agent Client Protocol.",
           "module": "plugins/acp-provider.ts",
           "enabled": true,
           "config": {
             "id": "gemini",
             "label": "Gemini",
-            "command": "gemini",
+            "command": "agy",
             "args": [
-              "--acp"
+              "acp",
+              "--process-per-session"
             ],
-            "env": {
-              "GEMINI_CLI_NO_RELAUNCH": "true"
-            },
-            "setupHint": "Install Gemini CLI and run `gemini` in a terminal to sign in, then select Gemini again."
+            "setupHint": "Install Google Antigravity CLI and run `agy acp --login` in a terminal to sign in, or configure a Gemini API key."
           }
         },
         {

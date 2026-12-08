@@ -1,8 +1,16 @@
 import { claudeSystemContext, claudeContextMeta, contextUpdates, type AgentContext } from './acp-context.js'
-import { promptBlock, updateContent, configOptions, mergeToolCall, toolCallFields, type AcpConfigResponse, type AcpToolCall } from './acp-format.js'
-import { initialAgentConfig, legacyAgentConfig, resolveDraftConfigValue } from './agent-model-options.js'
+import { promptBlock, updateContent, configOptions, mergeToolCall, toolCallFields, type AcpToolCall } from './acp-format.js'
+import { GEMINI_REASONING_ID, geminiReasoningAlias, geminiReasoningOption, parseGeminiReasoningAlias } from './gemini-reasoning-options.js'
+import { ensureGeminiReasoningAliases } from './gemini-reasoning-settings.js'
+import { fetchGeminiChatModels } from './gemini-model-catalog.js'
+import { prepareAntigravityLaunch } from './gemini-antigravity.js'
+import { assertNonGeminiSelection, withoutGeminiModels } from './gemini-route-policy.js'
+import { initialAgentConfig, legacyAgentConfig, legacyGeminiCliConfig, resolveDraftConfigValue } from './agent-model-options.js'
+import { AGENT_INITIATED_TURN_PREFIX } from './agent-chats-api.js'
 import { randomUUID } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
@@ -30,6 +38,7 @@ import {
 
 export interface AcpOpenedConnection {
   connection: acp.ClientConnection
+  authenticateWithGeminiKey?: boolean
   close(): void | Promise<void>
 }
 
@@ -40,7 +49,9 @@ export type AcpConnectionFactory = (
 export interface AcpProcessProviderOptions {
   id: string
   label: string
-  command: string
+  command?: string
+  /** A package whose declared executable replaces `command`, resolved from the app's install. */
+  module?: string
   args?: string[]
   cwd?: string
   env?: Record<string, string>
@@ -49,6 +60,8 @@ export interface AcpProcessProviderOptions {
   initialConfig?: AgentConfigOption[]
   clientVersion?: string
   openConnection?: AcpConnectionFactory
+  loadGeminiModels?: () => Promise<AgentConfigOption['options']>
+  prepareGeminiReasoning?: () => Promise<void>
 }
 
 interface AcpSessionRecord extends AgentSession {
@@ -61,6 +74,7 @@ interface AcpProviderConfig {
   id?: string
   label?: string
   command?: string
+  module?: string
   args?: string[]
   cwd?: string
   env?: Record<string, string>
@@ -101,14 +115,58 @@ function mcpServer(server: AgentMcpServer): acp.McpServer {
   }
 }
 
-function spawnConnection(
+function moduleBin(moduleName: string): string {
+  try {
+    const require = createRequire(import.meta.url)
+    const packagePath = require.resolve(`${moduleName}/package.json`)
+    const manifest = JSON.parse(readFileSync(packagePath, 'utf8')) as { bin?: string | Record<string, string> }
+    const executable = typeof manifest.bin === 'string'
+      ? manifest.bin
+      : manifest.bin?.[moduleName.split('/').pop() ?? ''] ?? Object.values(manifest.bin ?? {})[0]
+    if (!executable) throw new Error(`${moduleName} does not declare an executable`)
+    return path.resolve(path.dirname(packagePath), executable)
+  } catch (error) {
+    throw new Error(`Cannot load ${moduleName}; run npm ci in the Alto checkout`, { cause: error })
+  }
+}
+
+function commandFor(options: AcpProcessProviderOptions): { command: string; args: string[] } {
+  if (!options.module) return { command: options.command ?? 'claude-agent-acp', args: options.args ?? [] }
+  return { command: process.execPath, args: [moduleBin(options.module), ...(options.args ?? [])] }
+}
+
+function usesAntigravity(options: Pick<AcpProviderConfig, 'id' | 'command' | 'module'>): boolean {
+  return (options.id === 'gemini' || options.id === 'gemini-vertex') && !options.module
+    && /^agy(?:\.exe)?$/i.test(path.basename(options.command?.trim() ?? ''))
+}
+
+function usesLegacyGeminiCli(options: Pick<AcpProviderConfig, 'id' | 'command' | 'module'>): boolean {
+  return options.id === 'gemini' && (options.module ? options.module === '@google/gemini-cli'
+    : /^gemini(?:\.exe)?$/i.test(path.basename(options.command?.trim() ?? '')))
+}
+
+function supportsAgentAuth(initialized: acp.InitializeResponse | undefined, id: string): boolean {
+  return initialized?.authMethods?.some(method => method.id === id && !('type' in method && method.type === 'terminal')) === true
+}
+
+async function spawnConnection(
   options: AcpProcessProviderOptions,
   app: acp.ClientApp,
   onStderr: (text: string) => void,
-): AcpOpenedConnection {
-  const child: ChildProcessWithoutNullStreams = spawn(options.command, options.args ?? [], {
+): Promise<AcpOpenedConnection> {
+  const invocation = commandFor(options)
+  const inheritedEnv = { ...process.env, ...options.env }
+  const launch = usesAntigravity(options)
+    ? await prepareAntigravityLaunch(invocation.command, inheritedEnv, options.id === 'gemini-vertex' ? 'agent-platform' : undefined)
+    : undefined
+  const command = launch?.command ?? invocation.command
+  const env = launch?.env ?? inheritedEnv
+  // Inside Electron, execPath is the app binary. Without this flag each agent
+  // spawn would launch another full Alto instance instead of a Node process.
+  if (process.versions.electron && command === process.execPath) env.ELECTRON_RUN_AS_NODE = '1'
+  const child: ChildProcessWithoutNullStreams = spawn(command, invocation.args, {
     cwd: options.cwd ?? process.cwd(),
-    env: { ...process.env, ...options.env },
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   child.stderr.setEncoding('utf8')
@@ -123,6 +181,7 @@ function spawnConnection(
   })
   return {
     connection,
+    ...(launch?.authenticateWithGeminiKey ? { authenticateWithGeminiKey: true } : {}),
     close: () => {
       connection.close()
       if (!child.killed) child.kill('SIGTERM')
@@ -149,13 +208,24 @@ export class AcpProcessProvider implements AgentProvider {
   }
   private sessions = new Map<string, AcpSessionRecord>()
   private readonly replayUpdates = new Map<string, acp.SessionNotification[]>()
-  private knownConfig: AgentConfigOption[] | undefined
+  private knownConfig: Pick<AcpSessionRecord, 'configOptions' | 'legacyConfig'> | undefined
+  private geminiModels: AgentConfigOption['options'] = []
+  private catalogRequest: Promise<void> | undefined
+  private geminiReasoningProblem: string | undefined
+  private geminiConfigRequests = new Map<string, Promise<AgentConfigOption[]>>()
   private children = new Map<string, { root: string; parent: string; canStop: boolean; kind: 'subagent' | 'background'; terminal: boolean; permissionMode: PermissionMode; turnId?: string }>()
   private activeTurns = new Map<string, string>()
+  // Claude continues on its own after a background task finishes. That work
+  // arrives outside session/prompt and gets its own turn instead of joining
+  // the completed one.
+  private agentTurns = new Map<string, string>()
+  private replaying = new Set<string>()
   private completions = new Map<string, Promise<void>>()
   private toolCalls = new Map<string, AcpToolCall>()
+  private toolTurns = new Map<string, string>()
   private listeners = new Set<AgentEventListener>()
   private opened: AcpOpenedConnection | undefined
+  private readonly authenticating = new WeakMap<acp.ClientConnection, Promise<unknown>>()
   private startPromise: Promise<void> | undefined
   private stopping = false
   private lifecycle = 0
@@ -180,6 +250,7 @@ export class AcpProcessProvider implements AgentProvider {
   }
 
   snapshot(): AgentProviderSnapshot {
+    const problem = this.error ?? this.geminiReasoningProblem
     return {
       id: this.options.id,
       label: this.options.label,
@@ -187,9 +258,9 @@ export class AcpProcessProvider implements AgentProvider {
       status: this.status,
       capabilities: structuredClone(this.capabilities),
       activeSessionIds: [...this.sessions.keys()],
-      configOptions: initialAgentConfig(this.options.id, this.knownConfig ?? this.options.initialConfig),
+      configOptions: this.offeredConfig(this.knownConfig),
       ...(this.version ? { version: this.version } : {}),
-      ...(this.error ? { error: this.error } : {}),
+      ...(problem ? { error: problem } : {}),
     }
   }
 
@@ -198,18 +269,18 @@ export class AcpProcessProvider implements AgentProvider {
     for (const directory of options.additionalDirectories ?? []) {
       if (!path.isAbsolute(directory)) throw new Error('ACP additional directories must be absolute')
     }
-    await this.ensureStarted()
+    await Promise.all([this.ensureStarted(), this.refreshGeminiModels()])
     const lifecycle = this.lifecycle
     const connection = this.connection()
     const context = this.options.id === 'claude' ? claudeSystemContext(options.additionalContext) : {}
-    const response = await connection.agent.request(acp.methods.agent.session.new, {
+    const response = await this.withSessionAuth(connection, () => connection.agent.request(acp.methods.agent.session.new, {
       cwd: options.cwd,
       ...(Object.keys(context).length ? { _meta: claudeContextMeta(context) } : {}),
       mcpServers: (options.mcpServers ?? []).map(mcpServer),
       ...(options.additionalDirectories?.length
         ? { additionalDirectories: [...options.additionalDirectories] }
         : {}),
-    }).catch((error: unknown) => { throw this.sessionError(error) })
+    }))
     if (lifecycle !== this.lifecycle || this.stopping) throw new Error('ACP provider stopped while creating the session')
     const session: AcpSessionRecord = {
       id: response.sessionId,
@@ -218,7 +289,7 @@ export class AcpProcessProvider implements AgentProvider {
       createdAt: now(),
       options: structuredClone(options),
       context,
-      configOptions: this.sessionConfig(response),
+      configOptions: configOptions(response),
       legacyConfig: response.configOptions == null,
     }
     if (response.modes) this.capabilities.sessionModes = true
@@ -231,12 +302,18 @@ export class AcpProcessProvider implements AgentProvider {
       cwd: session.cwd,
       occurredAt: session.createdAt,
     })
-    return structuredClone(session)
+    return { ...structuredClone(session), configOptions: this.offeredConfig(session) }
+  }
+
+  /** Start the agent process before the first session so startup overlaps with typing. */
+  async warm(): Promise<void> {
+    await this.ensureStarted()
   }
 
   async prompt(sessionId: string, input: AgentPromptPart[], options?: AgentPromptOptions): Promise<AgentTurn> {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error(`unknown ${this.options.label} session: ${sessionId}`)
+    if (this.options.id === 'pi') assertNonGeminiSelection(session.configOptions ?? [])
     if (this.activeTurns.has(sessionId)) {
       throw new Error(`${this.options.label} session ${sessionId} already has an active turn`)
     }
@@ -251,6 +328,8 @@ export class AcpProcessProvider implements AgentProvider {
       sessionId,
       startedAt: now(),
     }
+    // The prompt follows any work the agent started on its own.
+    this.finishAgentTurn(sessionId, 'end_turn')
     this.activeTurns.set(sessionId, turn.id)
     this.emit({
       type: 'turn.started',
@@ -291,7 +370,7 @@ export class AcpProcessProvider implements AgentProvider {
         providerId: this.options.id,
         sessionId,
         turnId: turn.id,
-        message: errorMessage(error),
+        message: errorMessage(this.options.id === 'gemini-vertex' ? this.sessionError(error) : error),
         occurredAt: now(),
       })
     }).finally(() => {
@@ -303,11 +382,13 @@ export class AcpProcessProvider implements AgentProvider {
   }
 
   async steer(sessionId: string, input: AgentPromptPart[], options?: AgentPromptOptions): Promise<'injected' | 'promptRequired'> {
-    if (!this.sessions.has(sessionId)) throw new Error('Unknown ACP session')
+    const session = this.sessions.get(sessionId)
+    if (!session) throw new Error('Unknown ACP session')
+    if (this.options.id === 'pi') assertNonGeminiSelection(session.configOptions ?? [])
     if (!input.length) throw new Error('Write a message first')
     if (input.some((part) => part.type === 'image') && !this.capabilities.images) throw new Error('This agent does not support images')
     if (!this.capabilities.steering) {
-      if (this.activeTurns.has(sessionId)) {
+      if (this.activeTurns.has(sessionId) || this.agentTurns.has(sessionId)) {
         const completion = this.completions.get(sessionId)
         await this.cancel(sessionId)
         await completion
@@ -315,7 +396,6 @@ export class AcpProcessProvider implements AgentProvider {
       return 'promptRequired'
     }
     if (!this.activeTurns.has(sessionId)) return 'promptRequired'
-    const session = this.sessions.get(sessionId)!
     const context = options?.additionalContext
     const previous = session.context
     const prompt = context ? [...contextUpdates(previous, context), ...input] : input
@@ -341,6 +421,24 @@ export class AcpProcessProvider implements AgentProvider {
 
   private rootSession(sessionId: string): string { return this.children.get(sessionId)?.root ?? sessionId }
 
+  private sessionTurn(sessionId: string): string | undefined {
+    return this.children.get(sessionId)?.turnId ?? this.activeTurns.get(sessionId) ?? this.agentTurns.get(sessionId)
+  }
+
+  private startAgentTurn(sessionId: string): string {
+    const turnId = `${AGENT_INITIATED_TURN_PREFIX}${randomUUID()}`
+    this.agentTurns.set(sessionId, turnId)
+    this.emit({ type: 'turn.started', providerId: this.options.id, sessionId, turnId, occurredAt: now() })
+    return turnId
+  }
+
+  private finishAgentTurn(sessionId: string, stopReason: string): void {
+    const turnId = this.agentTurns.get(sessionId)
+    if (!turnId) return
+    this.agentTurns.delete(sessionId)
+    this.emit({ type: 'turn.completed', providerId: this.options.id, sessionId, turnId, stopReason, occurredAt: now() })
+  }
+
   private finishChildren(sessionId: string, status: 'failed' | 'stopped'): void {
     for (const [taskId, child] of this.children) {
       if (child.root !== sessionId || child.terminal) continue
@@ -361,7 +459,7 @@ export class AcpProcessProvider implements AgentProvider {
       if (this.sessions.has(taskId) || this.children.has(taskId)) return
       const kind = update.sessionUpdate === 'subagent_spawned' ? 'subagent' : 'background'
       const canStop = update.sessionUpdate === 'subagent_spawned' ? update.capabilities.cancel === true : update.canStop
-      const turnId = this.children.get(notification.sessionId)?.turnId ?? this.activeTurns.get(root)
+      const turnId = this.children.get(notification.sessionId)?.turnId ?? this.activeTurns.get(root) ?? this.agentTurns.get(root)
       this.children.set(taskId, { root, parent: notification.sessionId, canStop, kind, terminal: false,
         permissionMode: this.children.get(notification.sessionId)?.permissionMode ?? this.sessions.get(root)!.options.permissionMode,
         ...(turnId ? { turnId } : {}) })
@@ -383,6 +481,11 @@ export class AcpProcessProvider implements AgentProvider {
   async cancel(sessionId: string): Promise<void> {
     if (!this.sessions.has(sessionId)) throw new Error(`unknown ${this.options.label} session: ${sessionId}`)
     if (!this.activeTurns.has(sessionId)) {
+      if (this.agentTurns.has(sessionId)) {
+        this.cancelPermissions(sessionId)
+        await this.connection().agent.notify(acp.methods.agent.session.cancel, { sessionId })
+        this.finishAgentTurn(sessionId, 'cancelled')
+      }
       const children = [...this.children].filter(([, child]) => child.root === sessionId && !child.terminal)
       if (children.some(([, child]) => !child.canStop)) throw new Error('Claude cannot stop this background agent separately')
       await Promise.all(children.map(([taskId]) => this.stopTask(sessionId, taskId)))
@@ -404,11 +507,15 @@ export class AcpProcessProvider implements AgentProvider {
       await this.connection().agent.request(acp.methods.agent.session.close, { sessionId })
     }
     this.activeTurns.delete(sessionId)
+    this.finishAgentTurn(sessionId, 'cancelled')
     this.sessions.delete(sessionId)
     this.finishChildren(sessionId, 'stopped')
     for (const [id, child] of this.children) if (child.root === sessionId) this.children.delete(id)
     for (const key of this.toolCalls.keys()) {
       if (key.startsWith(`${sessionId}:`)) this.toolCalls.delete(key)
+    }
+    for (const key of this.toolTurns.keys()) {
+      if (key.startsWith(`${sessionId}:`)) this.toolTurns.delete(key)
     }
     this.emit({
       type: 'session.closed',
@@ -428,7 +535,7 @@ export class AcpProcessProvider implements AgentProvider {
     this.lifecycle += 1
     this.stopping = true
     for (const sessionId of this.sessions.keys()) { this.cancelPermissions(sessionId); this.finishChildren(sessionId, 'stopped') }
-    for (const [sessionId, turnId] of this.activeTurns) {
+    for (const [sessionId, turnId] of [...this.activeTurns, ...this.agentTurns]) {
       this.emit({ type: 'turn.failed', providerId: this.options.id, sessionId, turnId,
         message: 'The agent was stopped. Send another message to resume this chat.', occurredAt: now() })
     }
@@ -438,8 +545,10 @@ export class AcpProcessProvider implements AgentProvider {
     this.sessions.clear()
     this.children.clear()
     this.activeTurns.clear()
+    this.agentTurns.clear()
     this.completions.clear()
     this.toolCalls.clear()
+    this.toolTurns.clear()
     if (opened) await opened.close()
     this.setStatus('stopped')
     this.stopping = false
@@ -473,6 +582,15 @@ export class AcpProcessProvider implements AgentProvider {
   private async start(lifecycle: number): Promise<void> {
     this.stderrTail = ''
     this.setStatus('starting')
+    if (usesLegacyGeminiCli(this.options) && this.options.prepareGeminiReasoning) {
+      try {
+        await this.options.prepareGeminiReasoning()
+        this.geminiReasoningProblem = undefined
+      } catch (error) {
+        this.geminiReasoningProblem = 'Gemini reasoning controls are unavailable: ' + errorMessage(error)
+      }
+      if (lifecycle !== this.lifecycle || this.stopping) throw new Error('Gemini stopped during configuration')
+    }
     const app = acp.client({ name: 'Alto' })
       .onRequest(acp.methods.client.session.requestPermission, (ctx) => (
         this.requestPermission(ctx.params)
@@ -484,7 +602,7 @@ export class AcpProcessProvider implements AgentProvider {
       })
     const opened = this.options.openConnection
       ? await this.options.openConnection(app)
-      : spawnConnection(this.options, app, (text) => this.recordStderr(text))
+      : await spawnConnection(this.options, app, (text) => this.recordStderr(text))
     if (lifecycle !== this.lifecycle || this.stopping) {
       await opened.close()
       throw new Error(`${this.options.label} ACP provider stopped while starting`)
@@ -493,11 +611,12 @@ export class AcpProcessProvider implements AgentProvider {
     void opened.connection.closed.then(() => {
       if (this.opened !== opened || this.stopping) return
       for (const sessionId of this.sessions.keys()) { this.cancelPermissions(sessionId); this.finishChildren(sessionId, 'failed') }
-      for (const [sessionId, turnId] of this.activeTurns) {
+      for (const [sessionId, turnId] of [...this.activeTurns, ...this.agentTurns]) {
         this.emit({ type: 'turn.failed', providerId: this.options.id, sessionId, turnId,
           message: this.stderrTail.trim() || 'ACP agent connection closed', occurredAt: now() })
       }
       this.activeTurns.clear()
+      this.agentTurns.clear()
       this.completions.clear()
       this.sessions.clear()
       this.children.clear()
@@ -516,20 +635,23 @@ export class AcpProcessProvider implements AgentProvider {
           version: this.options.clientVersion ?? '0.1.0',
         },
       })
+      if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
+        throw new Error(`ACP protocol mismatch: Alto supports ${acp.PROTOCOL_VERSION}, agent selected ${initialized.protocolVersion}`)
+      }
+      if (usesAntigravity(this.options) && this.options.id === 'gemini-vertex') {
+        if (!supportsAgentAuth(initialized, 'agent-platform')) throw new Error('Antigravity did not advertise Vertex AI authentication (agent-platform).')
+        // Select the Cloud project identity before the worker can open or list a session.
+        await opened.connection.agent.request(acp.methods.agent.authenticate, { methodId: 'agent-platform' })
+      }
     } catch (error) {
       if (this.opened === opened) this.opened = undefined
       await opened.close()
-      throw error
+      throw this.options.id === 'gemini-vertex' ? this.sessionError(error) : error
     }
     if (lifecycle !== this.lifecycle || this.stopping) {
       if (this.opened === opened) this.opened = undefined
       await opened.close()
       throw new Error(`${this.options.label} ACP provider stopped while initializing`)
-    }
-    if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
-      throw new Error(
-        `ACP protocol mismatch: Alto supports ${acp.PROTOCOL_VERSION}, agent selected ${initialized.protocolVersion}`,
-      )
     }
     this.initialized = initialized
     const advertised = initialized.agentCapabilities
@@ -562,7 +684,7 @@ export class AcpProcessProvider implements AgentProvider {
   ): Promise<acp.RequestPermissionResponse> {
     const session = this.sessions.get(this.rootSession(request.sessionId))
     if (!session || this.stopping || this.children.get(request.sessionId)?.terminal) return Promise.resolve({ outcome: { outcome: 'cancelled' } })
-    const turnId = this.children.get(request.sessionId)?.turnId ?? this.activeTurns.get(request.sessionId)
+    const turnId = this.sessionTurn(request.sessionId)
     const requestId = randomUUID()
     const response = new Promise<acp.RequestPermissionResponse>((resolve) => {
       this.pendingPermissions.set(requestId, { sessionId: request.sessionId, toolCallId: request.toolCall.toolCallId, options: request.options, resolve })
@@ -605,7 +727,7 @@ export class AcpProcessProvider implements AgentProvider {
     const pending = this.pendingPermissions.get(requestId)
     if (!pending) return
     this.pendingPermissions.delete(requestId)
-    const turnId = this.children.get(pending.sessionId)?.turnId ?? this.activeTurns.get(pending.sessionId)
+    const turnId = this.sessionTurn(pending.sessionId)
     this.emit({
       type: 'permission.resolved',
       requestId,
@@ -663,20 +785,48 @@ export class AcpProcessProvider implements AgentProvider {
 
   async configure(sessionId: string, configId: string, value: string): Promise<AgentConfigOption[]> {
     const session = this.sessions.get(sessionId)
-    const option = session?.configOptions?.find((option) => option.id === configId)
-    const resolved = option && resolveDraftConfigValue(this.options.id, option, value)
-    if (!session || !option || resolved === undefined) throw new Error('Invalid agent configuration option')
+    if (!session) throw new Error('Invalid agent configuration option')
+    if (!usesLegacyGeminiCli(this.options) || !session.legacyConfig || (configId !== '__model' && configId !== GEMINI_REASONING_ID)) {
+      return this.configureOption(session, configId, value)
+    }
+    // Both controls use the same native model setter. Read the active model
+    // only after the previous selection for this session has taken effect.
+    const previous = this.geminiConfigRequests.get(sessionId)
+    const next = (previous ?? Promise.resolve()).catch(() => {}).then(() => {
+      if (this.sessions.get(sessionId) !== session) throw new Error('ACP session closed while changing configuration')
+      return this.configureOption(session, configId, value)
+    })
+    this.geminiConfigRequests.set(sessionId, next)
+    try { return await next } finally {
+      if (this.geminiConfigRequests.get(sessionId) === next) this.geminiConfigRequests.delete(sessionId)
+    }
+  }
+
+  private async configureOption(session: AcpSessionRecord, configId: string, value: string): Promise<AgentConfigOption[]> {
+    const sessionId = session.id
+    const legacyGemini = usesLegacyGeminiCli(this.options) && session.legacyConfig
+    const thinking = legacyGemini && configId === GEMINI_REASONING_ID
+    const nativeId = thinking ? '__model' : configId
+    const option = session.configOptions?.find((option) => option.id === nativeId)
+    if (this.options.id === 'pi' && option) assertNonGeminiSelection([{ ...option, currentValue: value }])
+    const choices = this.offeredConfig(session).find((candidate) => candidate.id === configId)
+    const resolved = choices && resolveDraftConfigValue(this.options.id, choices, value)
+    if (!option || resolved === undefined) throw new Error('Invalid agent configuration option')
     value = resolved
     const lifecycle = this.lifecycle
     let updated: AgentConfigOption[] | undefined
+    let nativeValue = value
     try {
-      if (session.legacyConfig && configId === '__model') {
-        await this.connection().agent.request('session/set_model', { sessionId, modelId: value })
+      if (session.legacyConfig && nativeId === '__model') {
+        const previous = legacyGemini ? parseGeminiReasoningAlias(option.currentValue) : undefined
+        if (thinking) nativeValue = geminiReasoningAlias(previous?.model ?? option.currentValue, value)
+        else if (previous?.model === value) nativeValue = option.currentValue
+        await this.connection().agent.request('session/set_model', { sessionId, modelId: nativeValue })
       } else if (session.legacyConfig && configId === '__mode') {
         await this.connection().agent.request(acp.methods.agent.session.setMode, { sessionId, modeId: value })
       } else {
         const response = await this.connection().agent.request(acp.methods.agent.session.setConfigOption, { sessionId, configId, value })
-        updated = this.sessionConfig(response)
+        updated = configOptions(response)
       }
     } catch (error) {
       // The SDK wraps an agent's ordinary Error message in data.details.
@@ -691,20 +841,76 @@ export class AcpProcessProvider implements AgentProvider {
       throw new Error('ACP session closed while changing configuration')
     }
     if (updated) session.configOptions = updated
-    else option.currentValue = value
+    else option.currentValue = nativeValue
     this.rememberConfig(session)
-    const options = session.configOptions ?? []
+    const options = this.offeredConfig(session)
     this.emit({ type: 'config.updated', providerId: this.options.id, sessionId, configOptions: options, occurredAt: now() })
     return structuredClone(options)
   }
 
-  private sessionConfig(response: AcpConfigResponse): AgentConfigOption[] {
-    const config = initialAgentConfig(this.options.id, configOptions(response))
-    return response.configOptions == null ? legacyAgentConfig(this.options.id, config) : config
+  // Keep the CLI's choices separately so a refresh can remove a retired API model
+  // without removing a native alias or changing a session's selected model.
+  private offeredConfig(session?: Pick<AcpSessionRecord, 'configOptions' | 'legacyConfig'>): AgentConfigOption[] {
+    // Antigravity reports its account's native ACP choices upon opening a session.
+    if (usesAntigravity(this.options)) return structuredClone(session?.configOptions ?? [])
+    const known = session ? session.configOptions ?? [] : this.options.initialConfig
+    const config = known === undefined && usesLegacyGeminiCli(this.options)
+      ? legacyGeminiCliConfig() : initialAgentConfig(this.options.id, known)
+    if (this.options.id === 'pi') return withoutGeminiModels(config)
+    if (session && !session.legacyConfig) return config
+    if (!usesLegacyGeminiCli(this.options)) return config
+    const model = config.find(option => option.id === '__model')
+    if (!model) return config
+    model.allowCustom ??= true
+
+    if (this.geminiModels.length) {
+      // Draft defaults come from Alto. Session aliases and labels come from the CLI.
+      if (!session && !this.options.initialConfig) {
+        model.options = model.options.filter(({ value }) => value === 'default' || value === 'auto')
+      }
+      const nativeIds = new Set(model.options.map(option => option.value))
+      model.options.push(...structuredClone(this.geminiModels.filter(({ value }) => !nativeIds.has(value))))
+    } else if (session) {
+      legacyAgentConfig(this.options.id, config)
+    }
+    if (this.options.prepareGeminiReasoning && !this.geminiReasoningProblem) {
+      Object.assign(model, { geminiThinking: true })
+      const alias = parseGeminiReasoningAlias(model.currentValue)
+      if (alias) model.currentValue = alias.model
+      model.options = model.options.filter(({ value }) => !parseGeminiReasoningAlias(value))
+      // Drafts read their saved preference. A different chat's last effort is session-local.
+      const effort = geminiReasoningOption(model.currentValue, session === this.knownConfig ? undefined : alias?.level)
+      if (effort) config.push(effort)
+    }
+    if (model.currentValue && !model.options.some(({ value }) => value === model.currentValue)) {
+      model.options.push({ value: model.currentValue, name: model.currentValue })
+    }
+    return config
   }
 
   private rememberConfig(session: AcpSessionRecord): void {
-    this.knownConfig = structuredClone(session.configOptions ?? [])
+    this.knownConfig = { configOptions: structuredClone(session.configOptions ?? []), legacyConfig: session.legacyConfig }
+  }
+
+  setGeminiModels(models: AgentConfigOption['options']): void {
+    if (!usesLegacyGeminiCli(this.options) || JSON.stringify(this.geminiModels) === JSON.stringify(models)) return
+    this.geminiModels = structuredClone(models)
+    for (const session of this.sessions.values()) {
+      if (!session.legacyConfig) continue
+      this.emit({ type: 'config.updated', providerId: this.options.id, sessionId: session.id,
+        configOptions: this.offeredConfig(session), occurredAt: now() })
+    }
+    // The registry publishes a fresh provider snapshot to draft pickers on this event.
+    this.setStatus(this.status, this.error)
+  }
+
+  refreshGeminiModels(): Promise<void> {
+    const load = this.options.loadGeminiModels
+    if (!load) return Promise.resolve()
+    this.catalogRequest ??= load().then(models => this.setGeminiModels(models))
+      .catch(() => { /* Discovery is optional. Keep the last complete catalog on failure. */ })
+      .finally(() => { this.catalogRequest = undefined })
+    return this.catalogRequest
   }
 
   private cancelPermissions(sessionId: string): void {
@@ -723,10 +929,37 @@ export class AcpProcessProvider implements AgentProvider {
   }
 
   private sessionError(error: unknown): unknown {
+    if (this.options.id === 'gemini-vertex' && (errorMessage(error).includes('invalid_rapt')
+      || (error instanceof acp.RequestError && JSON.stringify(error.data)?.includes('invalid_rapt')))) {
+      return new Error('Google Cloud rejected the Vertex AI credentials (invalid_rapt). Run `gcloud auth application-default login` and retry.', { cause: error })
+    }
     if (error instanceof acp.RequestError && error.code === -32000 && this.options.setupHint) {
       return new Error(`${error.message}\n\n${this.options.setupHint}`, { cause: error })
     }
     return error
+  }
+
+  private async withSessionAuth<T>(connection: acp.ClientConnection, request: () => Promise<T>): Promise<T> {
+    try {
+      return await request()
+    } catch (error) {
+      const opened = this.opened
+      if (this.options.id !== 'gemini' || !(error instanceof acp.RequestError) || error.code !== -32000 || opened?.connection !== connection
+        || !opened.authenticateWithGeminiKey || !supportsAgentAuth(this.initialized, 'gemini-api-key')) throw this.sessionError(error)
+      // Try the agent's cached account first. Only the auth-required response enables this fallback.
+      let authenticating = this.authenticating.get(connection)
+      if (!authenticating) {
+        authenticating = connection.agent.request(acp.methods.agent.authenticate, { methodId: 'gemini-api-key' })
+          .finally(() => this.authenticating.delete(connection))
+        this.authenticating.set(connection, authenticating)
+      }
+      try {
+        await authenticating
+        return await request()
+      } catch (retryError) {
+        throw this.sessionError(retryError)
+      }
+    }
   }
 
   async listSessions(options: { cwd?: string; cursor?: string } = {}): Promise<AgentSessionPage> {
@@ -736,7 +969,8 @@ export class AcpProcessProvider implements AgentProvider {
       throw new Error(`${this.options.label} does not support listing saved sessions`)
     }
     const lifecycle = this.lifecycle
-    const response = await this.connection().agent.request<acp.ListSessionsResponse>(acp.methods.agent.session.list, options)
+    const connection = this.connection()
+    const response = await this.withSessionAuth(connection, () => connection.agent.request<acp.ListSessionsResponse>(acp.methods.agent.session.list, options))
     if (lifecycle !== this.lifecycle || this.stopping) throw new Error('ACP provider stopped while listing sessions')
     return {
       sessions: response.sessions.map((session) => ({ id: session.sessionId, cwd: session.cwd,
@@ -747,7 +981,7 @@ export class AcpProcessProvider implements AgentProvider {
 
   async loadSession(sessionId: string, options: AgentSessionOptions): Promise<AgentSession> {
     if (!path.isAbsolute(options.cwd)) throw new Error('ACP session cwd must be absolute')
-    await this.ensureStarted()
+    await Promise.all([this.ensureStarted(), this.refreshGeminiModels()])
     const lifecycle = this.lifecycle
     if (!this.initializeCapabilities()?.loadSession) {
       throw new Error(`${this.options.label} cannot resume saved sessions. Start a new chat to continue.`)
@@ -759,24 +993,35 @@ export class AcpProcessProvider implements AgentProvider {
     const updates: acp.SessionNotification[] = []
     this.replayUpdates.set(sessionId, updates)
     try {
-      const response = await this.connection().agent.request(acp.methods.agent.session.load, {
+      const connection = this.connection()
+      const response = await this.withSessionAuth(connection, () => connection.agent.request(acp.methods.agent.session.load, {
         ...(Object.keys(context).length ? { _meta: claudeContextMeta(context) } : {}),
         sessionId, cwd: options.cwd, mcpServers: (options.mcpServers ?? []).map(mcpServer),
-      }).catch((error: unknown) => { throw this.sessionError(error) })
+      })).catch((error: unknown) => {
+        if (this.options.id === 'gemini' && usesAntigravity(this.options) && error instanceof acp.RequestError
+          && (error.code === -32002 || /unknown (session|conversation)|(session|conversation)\b.{0,100}\b(not found|does not exist)/i.test(error.message))) {
+          throw new Error(`${error.message}. Alto retains the saved transcript. Start a new Gemini chat to continue with Antigravity if this session came from the previous Gemini CLI.`, { cause: error })
+        }
+        throw error
+      })
       if (lifecycle !== this.lifecycle || this.stopping) throw new Error('ACP provider stopped while loading the session')
       // A resumed Claude session may retain its original system prompt. Send
       // current context once with the next prompt even when append was supplied.
       const session: AcpSessionRecord = { context: {}, id: sessionId, providerId: this.options.id, cwd: options.cwd,
-        createdAt: now(), options: structuredClone(options), configOptions: this.sessionConfig(response), legacyConfig: response.configOptions == null }
+        createdAt: now(), options: structuredClone(options), configOptions: configOptions(response), legacyConfig: response.configOptions == null }
       this.sessions.set(sessionId, session)
       this.rememberConfig(session)
       this.replayUpdates.delete(sessionId)
       const base = { providerId: this.options.id, sessionId, occurredAt: now() }
       this.emit({ ...base, type: 'session.replay', phase: 'started' })
-      for (const update of updates) this.acceptUpdate(update)
-      this.emit({ ...base, type: 'session.replay', phase: 'finished' })
+      this.replaying.add(sessionId)
+      try { for (const update of updates) this.acceptUpdate(update) }
+      finally {
+        this.replaying.delete(sessionId)
+        this.emit({ ...base, type: 'session.replay', phase: 'finished' })
+      }
       this.emit({ ...base, type: 'session.created', cwd: options.cwd })
-      return structuredClone(session)
+      return { ...structuredClone(session), configOptions: this.offeredConfig(session) }
     } finally {
       this.replayUpdates.delete(sessionId)
     }
@@ -787,9 +1032,17 @@ export class AcpProcessProvider implements AgentProvider {
     if (replay) { replay.push(notification); return }
     if (!this.sessions.has(this.rootSession(notification.sessionId)) || this.children.get(notification.sessionId)?.terminal) return
     const update = notification.update
-    const turnId = this.children.get(notification.sessionId)?.turnId ?? this.activeTurns.get(notification.sessionId)
     const occurredAt = now()
     const session = this.sessions.get(this.rootSession(notification.sessionId))!
+    const root = notification.sessionId === session.id
+    const replaying = this.replaying.has(session.id)
+    // A late update for an earlier tool call stays with the turn that started it.
+    const toolTurn = update.sessionUpdate === 'tool_call_update' ? this.toolTurns.get(toolKey(notification.sessionId, update.toolCallId)) : undefined
+    let turnId = toolTurn ?? this.sessionTurn(notification.sessionId)
+    if (!turnId && root && !replaying && ['agent_message_chunk', 'agent_thought_chunk', 'user_message_chunk', 'tool_call', 'tool_call_update', 'plan'].includes(update.sessionUpdate)) {
+      turnId = this.startAgentTurn(session.id)
+    }
+    if (update.sessionUpdate === 'tool_call' && turnId) this.toolTurns.set(toolKey(notification.sessionId, update.toolCallId), turnId)
     const base = { providerId: this.options.id, sessionId: notification.sessionId, occurredAt }
     if (update.sessionUpdate === 'compaction_update') {
       if (notification.sessionId === session.id && update.status === 'completed') session.context = {}
@@ -801,18 +1054,22 @@ export class AcpProcessProvider implements AgentProvider {
       return
     }
     if (update.sessionUpdate === 'config_option_update') {
-      session.configOptions = this.sessionConfig(update)
+      session.configOptions = configOptions(update)
       session.legacyConfig = false
       this.rememberConfig(session)
-      this.emit({ ...base, type: 'config.updated', configOptions: session.configOptions }); return
+      this.emit({ ...base, type: 'config.updated', configOptions: this.offeredConfig(session) }); return
     }
     if (update.sessionUpdate === 'current_mode_update') {
       const mode = session.configOptions?.find((option) => option.category === 'mode')
-      if (mode) { mode.currentValue = update.currentModeId; this.rememberConfig(session); this.emit({ ...base, type: 'config.updated', configOptions: session.configOptions! }) }
+      if (mode) { mode.currentValue = update.currentModeId; this.rememberConfig(session); this.emit({ ...base, type: 'config.updated', configOptions: this.offeredConfig(session) }) }
       return
     }
     if (update.sessionUpdate === 'usage_update') {
-      this.emit({ ...base, type: 'usage.updated', used: update.used, size: update.size, ...(update.cost ? { cost: update.cost } : {}) }); return
+      this.emit({ ...base, type: 'usage.updated', used: update.used, size: update.size, ...(update.cost ? { cost: update.cost } : {}) })
+      // Claude reports cost only with a cycle's result, which ends the work
+      // the agent started on its own.
+      if (root && (update.cost || isRecord(update._meta?.['_claude/origin']))) this.finishAgentTurn(session.id, 'end_turn')
+      return
     }
     if (update.sessionUpdate === 'available_commands_update') {
       this.emit({ ...base, type: 'commands.updated', commands: update.availableCommands.map(({ name, description }) => ({ name, description })) }); return
@@ -891,10 +1148,20 @@ export class AcpProcessProvider implements AgentProvider {
 const plugin: HarnessPlugin<AcpProviderConfig> = (ctx: Context, config) => {
   const id = config.id?.trim() || 'claude'
   const label = config.label?.trim() || 'Claude'
+  const module = config.module?.trim()
+  const catalog = usesLegacyGeminiCli(config) ? new AbortController() : undefined
   const provider = new AcpProcessProvider({
     id,
+    ...(catalog ? {
+      prepareGeminiReasoning: () => ensureGeminiReasoningAliases({ ...process.env, ...config.env }),
+      loadGeminiModels: async () => {
+        const models = await fetchGeminiChatModels({ ...process.env, ...config.env }, catalog.signal)
+        catalog.signal.throwIfAborted()
+        return models
+      },
+    } : {}),
     label,
-    command: config.command?.trim() || 'claude-agent-acp',
+    ...(module ? { module } : { command: config.command?.trim() || 'claude-agent-acp' }),
     ...(config.args ? { args: [...config.args] } : {}),
     ...(config.cwd ? { cwd: config.cwd } : {}),
     ...(config.env ? { env: { ...config.env } } : {}),
@@ -902,7 +1169,12 @@ const plugin: HarnessPlugin<AcpProviderConfig> = (ctx: Context, config) => {
     ...(config.initialConfig ? { initialConfig: structuredClone(config.initialConfig) } : {}),
   })
   ctx.agents.register(ctx, provider)
-
+  if (catalog) ctx.effect(() => {
+    void provider.refreshGeminiModels()
+    const timer = setInterval(() => void provider.refreshGeminiModels(), 60 * 60 * 1000)
+    timer.unref()
+    return () => { clearInterval(timer); catalog.abort() }
+  }, 'gemini.modelCatalog')
 }
 
 plugin.inject = ['agents']

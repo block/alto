@@ -95,16 +95,22 @@ export function applyAgentChatEvent(chat: AgentChat, event: AgentEvent): boolean
     chat.replaying = event.phase === 'started'
     if (chat.remote) chat.remote = { ...chat.remote, replaying: chat.replaying }
     if (event.phase === 'started') {
+      // A local replay lacks Alto's recorded turn boundaries and timestamps.
+      // Keep the saved transcript when reattaching an existing local chat.
+      chat.replayIgnored = !chat.remote && chat.historyLoaded !== false && chat.activities.length > 0
+      if (chat.replayIgnored) { delete chat.problem; return true }
       chat.activities = []; chat.requests = []; chat.children = []; chat.plan = []; chat.turn = 'idle'
       delete chat.turnId; delete chat.problem
     } else {
-      if (!chat.remote) for (const item of chat.activities) {
+      if (!chat.remote && !chat.replayIgnored) for (const item of chat.activities) {
         if (item.status === 'streaming' || item.status === 'in_progress') item.status = 'completed'
       }
+      delete chat.replayIgnored
       if (chat.remote?.state === 'ended') endRemoteSession(chat)
     }
     return true
   }
+  if (chat.replayIgnored && !['config.updated', 'commands.updated', 'usage.updated'].includes(event.type)) return false
   if (event.type === 'message.submitted') {
     const text = event.input.filter((part) => part.type === 'text').map((part) => part.text).join('\n')
     if (!chat.activities.some((item) => item.kind === 'user')) chat.summary.title = text.slice(0, 100) || 'Remote chat'
