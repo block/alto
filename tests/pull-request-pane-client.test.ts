@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { callPullRequestRead, openPullRequestPane, pullRequestCheckTone, pullRequestLinkResource, pullRequestMarkdownUrl } from '../program/plugins/pull-request-pane.client.js'
+import pullRequestPane, { callPullRequestRead, openPullRequestPane, pullRequestCheckTone, pullRequestLinkResource, pullRequestMarkdownUrl } from '../program/plugins/pull-request-pane.client.js'
 import { MarkdownContent } from '../program/plugins/ui/markdown.js'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -88,6 +88,25 @@ describe('pull request link routing', () => {
       direction: 'horizontal', kind: 'pull-request', resource: 'https://github.com/block/alto/pull/12',
       anchor: { workspaceId: 'workspace-a', paneId: 'source' }, workspace: '/project', projectId: 'project-a',
     })
+  })
+
+  it('skips document click interception when openLinksInAlto is false', () => {
+    const addEventListener = vi.fn()
+    vi.stubGlobal('document', { addEventListener, removeEventListener: vi.fn() })
+    try {
+      const registerPaneKind = vi.fn()
+      const ctx = {
+        clientHost: {},
+        clientUi: { registerStyle: vi.fn(), overlays: { close: vi.fn() } },
+        clientWorkspaceLayout: { registerPaneKind, available: () => true },
+        effect: (callback: () => (() => void) | void) => { callback() },
+      }
+      ;(pullRequestPane as (context: unknown, config?: { openLinksInAlto?: boolean }) => void)(ctx, { openLinksInAlto: false })
+      expect(registerPaneKind).toHaveBeenCalledOnce()
+      expect(addEventListener).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

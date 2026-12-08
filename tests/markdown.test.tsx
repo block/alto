@@ -387,6 +387,8 @@ describe('message markdown', () => {
     expect(html).toContain('title="/Users/test/project/doc.md"')
     expect(html).not.toContain('evil.example')
     expect(html).not.toContain('secret.png')
+    expect(html).toContain('<span>remote</span>')
+    expect(html).not.toContain('href=""')
 
     expect(smartLinkDetails('file:///Users/test/project/notes.md#L10-L20')).toMatchObject({
       kind: 'file',

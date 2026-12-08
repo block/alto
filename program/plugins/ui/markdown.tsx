@@ -707,7 +707,8 @@ function SmartLink({
   ...props
 }: AnchorHTMLAttributes<HTMLAnchorElement>): ReactNode {
   const fileLinks = useContext(FileLinkHandlersContext)
-  const details = href ? smartLinkDetails(href, plainText(children)) : undefined
+  if (!href) return <span className={className}>{children}</span>
+  const details = smartLinkDetails(href, plainText(children))
   if (!details) {
     return (
       <MarkdownLink

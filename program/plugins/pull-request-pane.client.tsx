@@ -277,7 +277,11 @@ export function PullRequestPane({ pane, workspaceId, visible, host, ui, loader }
 
 const MemoPullRequestPane = memo(PullRequestPane)
 
-const pullRequestPane: BrowserPlugin = ctx => {
+interface PullRequestPaneConfig {
+  openLinksInAlto?: boolean
+}
+
+const pullRequestPane: BrowserPlugin<PullRequestPaneConfig> = (ctx, config) => {
   const host = ctx.clientHost
   const ui = ctx.clientUi
   const layout = ctx.clientWorkspaceLayout
@@ -291,21 +295,23 @@ const pullRequestPane: BrowserPlugin = ctx => {
     renderer: ({ pane, workspaceId, visible }) => <MemoPullRequestPane pane={pane} workspaceId={workspaceId} visible={visible} focused={false} host={host} ui={ui} loader={loader} />,
   })
   ui.registerStyle(ctx, 'pull-request-pane', String(styles))
-  ctx.effect(() => {
-    const open = (event: MouseEvent): void => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-      const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : undefined
-      if (!anchor || anchor.hasAttribute('download') || anchor.hasAttribute('data-pull-request-external') || anchor.hasAttribute('data-pull-request-select')) return
-      const resource = pullRequestLinkResource(anchor.href)
-      if (!resource || !layout.available()) return
-      event.preventDefault()
-      if (anchor.closest<HTMLElement>('[data-pull-request-resource]')?.dataset.pullRequestResource === resource) return
-      if (anchor.closest('#pull-requests-panel')) ui.overlays.close(PR_PANE)
-      openPullRequestPane(layout, resource, anchor)
-    }
-    document.addEventListener('click', open, true)
-    return () => document.removeEventListener('click', open, true)
-  })
+  if (config?.openLinksInAlto !== false) {
+    ctx.effect(() => {
+      const open = (event: MouseEvent): void => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : undefined
+        if (!anchor || anchor.hasAttribute('download') || anchor.hasAttribute('data-pull-request-external') || anchor.hasAttribute('data-pull-request-select')) return
+        const resource = pullRequestLinkResource(anchor.href)
+        if (!resource || !layout.available()) return
+        event.preventDefault()
+        if (anchor.closest<HTMLElement>('[data-pull-request-resource]')?.dataset.pullRequestResource === resource) return
+        if (anchor.closest('#pull-requests-panel')) ui.overlays.close(PR_PANE)
+        openPullRequestPane(layout, resource, anchor)
+      }
+      document.addEventListener('click', open, true)
+      return () => document.removeEventListener('click', open, true)
+    })
+  }
 }
 pullRequestPane.inject = ['clientHost', 'clientUi', 'clientWorkspaceLayout']
 pullRequestPane.resources = { requires: { components: ['markdown.content', DIFF_CONTENT_COMPONENT] } }
