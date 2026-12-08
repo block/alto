@@ -23,11 +23,14 @@ import type {
 } from '../../shared/protocol.js'
 import { errorMessage } from '../../shared/protocol.js'
 import {
+  applyProgramOverrides,
   entriesOf,
   mountProgramExtension,
   parseProgramExtension,
+  parseProgramOverrides,
   parseProgramProfile,
   setProgramEntryEnabled,
+  setProgramOverrideEnabled,
   scopeKey,
   type Isolation,
   type ProgramEntry,
@@ -82,6 +85,7 @@ export interface ProgramRuntimeOptions {
   projectRoot: string
   programRoot?: string
   profile?: string
+  localOverridesPath?: string | null
   pluginDirectories?: string[]
   watch?: boolean
 }
@@ -98,6 +102,7 @@ interface LoadedProgramProfile {
   sourceText: string
 }
 
+export const LOCAL_PROGRAM_OVERRIDES_FILE = path.join('.codex-cordis', 'cordis.local.json')
 const EXTERNAL_PLUGIN_MANIFEST = 'alto-plugins.json'
 const EXTERNAL_PATH_PREFIX = '@external/'
 
@@ -288,6 +293,7 @@ function liveCompilations(entries: Map<string, LiveEntry>): Map<string, Compiled
 export class ProgramRuntime {
   readonly programRoot: string
   readonly profilePath: string
+  readonly localOverridesPath: string | undefined
   readonly cacheDir: string
   private readonly externalPluginDirectories: readonly ExternalPluginDirectory[]
 
@@ -327,6 +333,12 @@ export class ProgramRuntime {
       this.programRoot,
       options.profile ?? 'cordis.json',
     )
+    this.localOverridesPath = options.localOverridesPath === null
+      ? undefined
+      : path.resolve(
+        options.projectRoot,
+        options.localOverridesPath ?? LOCAL_PROGRAM_OVERRIDES_FILE,
+      )
     const externalRoots = [...new Set((options.pluginDirectories ?? []).map((root) => (
       path.resolve(root)
     )))]
@@ -365,6 +377,7 @@ export class ProgramRuntime {
     if (this.options.watch !== false) {
       this.watcher = watch([
         this.profilePath,
+        ...(this.localOverridesPath ? [this.localOverridesPath] : []),
         this.programRoot,
         ...this.externalPluginDirectories.map(({ root }) => root),
       ], {
@@ -494,6 +507,16 @@ export class ProgramRuntime {
       )
       profile = mountProgramExtension(profile, extension)
       sources.push(directory.manifestPath, manifestText)
+    }
+    if (this.localOverridesPath) {
+      const overridesText = await readFile(this.localOverridesPath, 'utf8').catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
+      })
+      if (overridesText !== undefined) {
+        profile = applyProgramOverrides(profile, parseProgramOverrides(overridesText))
+        sources.push(this.localOverridesPath, overridesText)
+      }
     }
     return { profile, profileText, sourceText: sources.join('\0') }
   }
@@ -1062,7 +1085,26 @@ export class ProgramRuntime {
 
   async setPluginEnabled(id: string, enabled: boolean): Promise<ProgramSnapshot> {
     return this.transaction(async () => {
-      const profileText = await readFile(this.profilePath, 'utf8')
+      const loaded = await this.loadProfile()
+      if (!entriesOf(loaded.profile).some(({ entry }) => entry.id === id)) {
+        throw new Error(`unknown program entry: ${id}`)
+      }
+      const existingOverrides = this.localOverridesPath
+        ? await readFile(this.localOverridesPath, 'utf8').catch((error) => {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+            throw error
+          })
+        : undefined
+      const inBaseProfile = entriesOf(parseProgramProfile(loaded.profileText))
+        .some(({ entry }) => entry.id === id)
+      if (this.localOverridesPath && (existingOverrides !== undefined || !inBaseProfile)) {
+        const nextOverrides = setProgramOverrideEnabled(existingOverrides, id, enabled)
+        if (nextOverrides !== existingOverrides) {
+          await this.writeLocalOverrides(nextOverrides, existingOverrides)
+        }
+        return this.snapshot()
+      }
+      const profileText = loaded.profileText
       const nextProfileText = setProgramEntryEnabled(profileText, id, enabled)
       if (nextProfileText !== profileText) {
         await this.applyFilesNow([{
@@ -1072,6 +1114,30 @@ export class ProgramRuntime {
       }
       return this.snapshot()
     })
+  }
+
+  private async writeLocalOverrides(
+    nextOverrides: string,
+    previousOverrides: string | undefined,
+  ): Promise<void> {
+    if (!this.localOverridesPath) return
+    await mkdir(path.dirname(this.localOverridesPath), { recursive: true })
+    try {
+      await this.writeAtomic(this.localOverridesPath, nextOverrides)
+      await this.reconcile(true, false, new Set([this.localOverridesPath]))
+    } catch (error) {
+      if (previousOverrides === undefined) {
+        await rm(this.localOverridesPath, { force: true })
+      } else {
+        await this.writeAtomic(this.localOverridesPath, previousOverrides)
+      }
+      await this.reconcile(true, true).catch((restoreError) => {
+        this.recordError(new Error(
+          `Program rollback failed: ${errorMessage(restoreError)}`,
+        ))
+      })
+      throw error
+    }
   }
 
   private applyFiles(files: ProgramFileView[]): Promise<void> {

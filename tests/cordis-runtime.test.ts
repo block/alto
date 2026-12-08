@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { Context, type Plugin } from 'cordis'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import defaultSidebar from '../program/plugins/sidebar.js'
 import shellUi from '../program/plugins/shell-ui.js'
 import uiSurfaces from '../program/plugins/ui-surfaces.js'
@@ -584,5 +584,100 @@ export default plugin
 
     await stopRuntime()
     await toolsFiber.dispose()
+  })
+
+  it('overlays gitignored .codex-cordis/cordis.local.json and persists toggles there without editing cordis.json', async () => {
+    const projectRoot = await mkdtemp(path.join(tmpdir(), 'codex-cordis-'))
+    temporaryDirectories.push(projectRoot)
+    const programRoot = path.join(projectRoot, 'program')
+    const pluginRoot = path.join(programRoot, 'plugins')
+    const overridesDir = path.join(projectRoot, '.codex-cordis')
+    const overridesPath = path.join(overridesDir, 'cordis.local.json')
+    await mkdir(pluginRoot, { recursive: true })
+    await mkdir(overridesDir, { recursive: true })
+
+    const baseProfile = `${JSON.stringify({
+      version: 2,
+      plugins: [{
+        id: 'sample',
+        name: 'Sample',
+        description: 'Reads merged config.',
+        module: 'plugins/sample.ts',
+        enabled: true,
+        config: { id: 'sample', label: 'Sample', routes: [] },
+      }],
+    }, null, 2)}\n`
+    await writeFile(path.join(programRoot, 'cordis.json'), baseProfile)
+    await writeFile(path.join(pluginRoot, 'sample.ts'), `
+const plugin = (ctx, config) => {
+  ctx.tools.register(ctx, {
+    name: 'read_sample_config',
+    description: 'Returns plugin config.',
+    inputSchema: { type: 'object', properties: {} },
+  }, () => config)
+}
+plugin.inject = ['tools']
+export default plugin
+`)
+    await writeFile(overridesPath, `${JSON.stringify({
+      version: 1,
+      plugins: {
+        sample: { config: { routes: ['local-route'] } },
+        removedPlugin: { enabled: false },
+      },
+    }, null, 2)}\n`)
+
+    const ctx = new Context()
+    const toolsFiber = await ctx.plugin(toolRegistryPlugin)
+    const runtime = new ProgramRuntime(ctx, { projectRoot, watch: true })
+    const stopRuntime = await runtime.start()
+    const readConfig = async () => {
+      const response = await ctx.tools.execute({
+        callId: 'read',
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        tool: DISPATCHER_NAME,
+        arguments: { operation: 'invoke', tool: 'read_sample_config', arguments: {} },
+      })
+      return JSON.parse(response.contentItems[0]?.text ?? 'null')
+    }
+    try {
+      expect(await readConfig()).toEqual({
+        id: 'sample',
+        label: 'Sample',
+        routes: ['local-route'],
+      })
+
+      await runtime.setPluginEnabled('sample', false)
+      expect(runtime.snapshot().plugins).toMatchObject([{ id: 'sample', enabled: false, state: 'disabled' }])
+      // Base cordis.json stays untouched; toggle is saved to cordis.local.json alongside config.
+      await expect(readFile(path.join(programRoot, 'cordis.json'), 'utf8')).resolves.toBe(baseProfile)
+      const savedOverrides = JSON.parse(await readFile(overridesPath, 'utf8')) as {
+        plugins: Record<string, { enabled?: boolean; config?: unknown }>
+      }
+      expect(savedOverrides.plugins.sample).toEqual({
+        config: { routes: ['local-route'] },
+        enabled: false,
+      })
+
+      // Editing cordis.local.json directly hot-reloads the runtime.
+      await writeFile(overridesPath, `${JSON.stringify({
+        version: 1,
+        plugins: {
+          sample: { enabled: true, config: { routes: ['updated-route'] } },
+        },
+      }, null, 2)}\n`)
+      await vi.waitFor(async () => {
+        expect(runtime.snapshot().plugins).toMatchObject([{ id: 'sample', enabled: true, state: 'active' }])
+        expect(await readConfig()).toEqual({
+          id: 'sample',
+          label: 'Sample',
+          routes: ['updated-route'],
+        })
+      })
+    } finally {
+      await stopRuntime()
+      await toolsFiber.dispose()
+    }
   })
 })

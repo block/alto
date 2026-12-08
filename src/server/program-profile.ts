@@ -32,6 +32,16 @@ export interface ProgramExtension {
   mounts: ProgramMount[]
 }
 
+export interface ProgramEntryOverride {
+  enabled?: boolean | undefined
+  config?: JsonValue | undefined
+}
+
+export interface ProgramOverrides {
+  version: 1
+  plugins: Record<string, ProgramEntryOverride>
+}
+
 export interface EntryLocation {
   entry: ProgramEntry
   parentId?: string
@@ -72,6 +82,19 @@ const ExtensionSchema: z.ZodType<ProgramExtension> = z.object({
   })).min(1).max(128),
 })
 
+const OverrideEntrySchema: z.ZodType<ProgramEntryOverride> = z.object({
+  enabled: z.boolean().optional(),
+  config: (z.unknown() as z.ZodType<JsonValue>).optional(),
+})
+
+const OverridesSchema: z.ZodType<ProgramOverrides> = z.object({
+  version: z.literal(1),
+  plugins: z.record(
+    z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/),
+    OverrideEntrySchema,
+  ).default({}),
+})
+
 export function entriesOf(profile: ProgramProfile): EntryLocation[] {
   const result: EntryLocation[] = []
   const visit = (
@@ -105,6 +128,49 @@ export function parseProgramProfile(source: string): ProgramProfile {
 
 export function parseProgramExtension(source: string): ProgramExtension {
   return ExtensionSchema.parse(JSON.parse(source))
+}
+
+export function parseProgramOverrides(source: string): ProgramOverrides {
+  return OverridesSchema.parse(JSON.parse(source))
+}
+
+export function applyProgramOverrides(
+  profile: ProgramProfile,
+  overrides: ProgramOverrides,
+): ProgramProfile {
+  const keys = Object.keys(overrides.plugins)
+  if (keys.length === 0) return profile
+  const merged = structuredClone(profile)
+  for (const { entry } of entriesOf(merged)) {
+    const override = Object.hasOwn(overrides.plugins, entry.id)
+      ? overrides.plugins[entry.id]
+      : undefined
+    if (!override) continue
+    if (override.enabled !== undefined) entry.enabled = override.enabled
+    if (override.config !== undefined) {
+      entry.config = isRecord(entry.config) && isRecord(override.config)
+        ? { ...entry.config, ...structuredClone(override.config) } as JsonValue
+        : structuredClone(override.config)
+    }
+  }
+  return merged
+}
+
+export function setProgramOverrideEnabled(
+  source: string | undefined,
+  id: string,
+  enabled: boolean,
+): string {
+  const overrides: ProgramOverrides = source === undefined
+    ? { version: 1, plugins: {} }
+    : parseProgramOverrides(source)
+  const existing = Object.hasOwn(overrides.plugins, id) ? overrides.plugins[id] : undefined
+  if (existing?.enabled === enabled && source !== undefined) return source
+  overrides.plugins[id] = {
+    ...existing,
+    enabled,
+  }
+  return `${JSON.stringify(overrides, null, 2)}\n`
 }
 
 export function mountProgramExtension(
