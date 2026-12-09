@@ -23,7 +23,7 @@ export function createMarkdownContentRenderer(markdown: ClientMarkdownService): 
       }
     }, [state.codeBlocks])
     return (
-      <MarkdownMathProvider renderer={state.math} fileLinks={state.fileLinks}>
+      <MarkdownMathProvider renderer={state.math} fileLinks={state.fileLinks} links={state.links}>
         <MarkdownContent {...props} {...(CodeBlock ? { codeBlock: CodeBlock } : {})} />
       </MarkdownMathProvider>
     )

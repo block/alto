@@ -62,10 +62,56 @@ export interface MarkdownFileLinkRegistration {
   dispose(): Promise<void>
 }
 
+export interface MarkdownLinkDetails {
+  href: string
+  text?: string
+  children: ReactNode
+  className?: string
+  hasInlineCode: boolean
+}
+
+export interface MarkdownLinkPresentation {
+  /** Replaces the link body when provided (for example, a compact label for bare URLs). */
+  label?: ReactNode
+  /** Optional leading icon rendered inside the smart link. */
+  icon?: ReactNode
+  /** Hover/focus tooltip preview text. Defaults to href; pass false to suppress. */
+  preview?: string | false
+  /** Additional CSS class names appended alongside `smart-link`. */
+  className?: string
+  /** Optional native title attribute. */
+  title?: string
+}
+
+export interface MarkdownLinkHandler {
+  id: string
+  /**
+   * Lowercase custom URL schemes without a trailing colon (for example `['obsidian']`).
+   * Enables autolinking bare `<scheme>://...` URLs in Markdown text and preserving
+   * matching `href` values past `react-markdown`'s default URL sanitizer.
+   */
+  schemes?: readonly string[]
+  /** Return true when this handler recognizes the URL. */
+  matches(href: string): boolean
+  priority?: number
+  /** Optional custom presentation rendered inside Alto's standard Markdown link wrapper. */
+  present?(details: MarkdownLinkDetails): MarkdownLinkPresentation | undefined
+  /**
+   * Handle an unmodified primary click on a matching link.
+   * Return false to let the next matching handler or default anchor behavior run.
+   */
+  open?(details: { href: string; text?: string }, origin: HTMLElement): void | boolean
+}
+
+export interface MarkdownLinkRegistration {
+  dispose(): Promise<void>
+}
+
 export interface ClientMarkdownSnapshot {
   revision: number
   codeBlocks: readonly MarkdownCodeBlockRenderer[]
   fileLinks: readonly MarkdownFileLinkHandler[]
+  links: readonly MarkdownLinkHandler[]
   math?: MarkdownMathRenderer
 }
 
@@ -109,6 +155,70 @@ export function openMarkdownFileLink(
   return false
 }
 
+const FORBIDDEN_LINK_SCHEMES = new Set(['javascript', 'vbscript', 'data'])
+const LINK_SCHEME_NAME = /^[a-z][a-z\d+.-]*$/u
+
+export function normalizeMarkdownLinkScheme(scheme: string): string | undefined {
+  const normalized = scheme.trim().replace(/:$/u, '').toLowerCase()
+  if (!normalized || !LINK_SCHEME_NAME.test(normalized) || FORBIDDEN_LINK_SCHEMES.has(normalized)) {
+    return undefined
+  }
+  return normalized
+}
+
+export function markdownLinkScheme(href: string): string | undefined {
+  const match = /^([a-zA-Z][a-zA-Z\d+.-]*):/u.exec(href.trim())
+  if (!match?.[1]) return undefined
+  const scheme = match[1].toLowerCase()
+  return FORBIDDEN_LINK_SCHEMES.has(scheme) ? undefined : scheme
+}
+
+export function markdownLinkSchemes(handlers: readonly MarkdownLinkHandler[]): readonly string[] {
+  const schemes = new Set<string>()
+  for (const handler of handlers) {
+    for (const scheme of handler.schemes ?? []) {
+      const normalized = normalizeMarkdownLinkScheme(scheme)
+      if (normalized) schemes.add(normalized)
+    }
+  }
+  return [...schemes]
+}
+
+function linkHandlerMatches(handler: MarkdownLinkHandler, trimmedHref: string, scheme: string): boolean {
+  if (handler.schemes?.length) {
+    const allowed = handler.schemes.some((candidate) => normalizeMarkdownLinkScheme(candidate) === scheme)
+    if (!allowed) return false
+  }
+  return handler.matches(trimmedHref)
+}
+
+export function resolveMarkdownLink(
+  handlers: readonly MarkdownLinkHandler[],
+  href: string,
+): MarkdownLinkHandler | undefined {
+  const trimmed = href.trim()
+  if (!trimmed) return undefined
+  const scheme = markdownLinkScheme(trimmed)
+  if (!scheme) return undefined
+  return handlers.find((handler) => linkHandlerMatches(handler, trimmed, scheme))
+}
+
+export function openMarkdownLink(
+  handlers: readonly MarkdownLinkHandler[],
+  details: { href: string; text?: string },
+  origin: HTMLElement,
+): boolean {
+  const trimmed = details.href.trim()
+  if (!trimmed) return false
+  const scheme = markdownLinkScheme(trimmed)
+  if (!scheme) return false
+  for (const handler of handlers) {
+    if (!linkHandlerMatches(handler, trimmed, scheme)) continue
+    if (handler.open && handler.open({ ...details, href: trimmed }, origin) !== false) return true
+  }
+  return false
+}
+
 export interface ClientMarkdownService {
   subscribe(listener: () => void): () => void
   snapshot(): ClientMarkdownSnapshot
@@ -124,6 +234,10 @@ export interface ClientMarkdownService {
     owner: import('cordis').Context,
     handler: MarkdownFileLinkHandler,
   ): MarkdownFileLinkRegistration
+  registerLink(
+    owner: import('cordis').Context,
+    handler: MarkdownLinkHandler,
+  ): MarkdownLinkRegistration
 }
 
 declare module 'cordis' {

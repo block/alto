@@ -31,9 +31,17 @@ import remarkGfm from 'remark-gfm'
 import type {
   MarkdownCodeBlockProps,
   MarkdownFileLinkHandler,
+  MarkdownLinkHandler,
   MarkdownMathRenderer,
 } from '../markdown-api.js'
-import { openMarkdownFileLink, resolveMarkdownFileLink } from '../markdown-api.js'
+import {
+  markdownLinkScheme,
+  markdownLinkSchemes,
+  openMarkdownFileLink,
+  openMarkdownLink,
+  resolveMarkdownFileLink,
+  resolveMarkdownLink,
+} from '../markdown-api.js'
 import { MarkdownLink } from '../markdown-link.js'
 import { WorkingShimmer, WorkingShimmerContext } from './working-shimmer.js'
 
@@ -113,14 +121,130 @@ function localFileUrl(value: string): URL | undefined {
   return url
 }
 
-function markdownUrlTransform(url: string, key?: string): string {
+const SKIP_AUTOLINK_NODES = new Set([
+  'link',
+  'linkReference',
+  'definition',
+  'code',
+  'inlineCode',
+  'html',
+])
+
+interface AutolinkMdastNode {
+  type: string
+  value?: string
+  url?: string
+  children?: AutolinkMdastNode[]
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+}
+
+function trimAutolinkTrailing(raw: string): string {
+  let end = raw.length
+  while (end > 0) {
+    const ch = raw[end - 1]!
+    if (
+      ch === '.'
+      || ch === ','
+      || ch === ':'
+      || ch === ';'
+      || ch === '!'
+      || ch === '?'
+      || ch === '\''
+      || ch === '"'
+    ) {
+      end -= 1
+      continue
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      const open = ch === ')' ? '(' : ch === ']' ? '[' : '{'
+      let balance = 0
+      for (let i = 0; i < end; i++) {
+        if (raw[i] === open) balance += 1
+        else if (raw[i] === ch) balance -= 1
+      }
+      if (balance < 0) {
+        end -= 1
+        continue
+      }
+    }
+    break
+  }
+  return raw.slice(0, end)
+}
+
+function createCustomSchemeAutolinkPlugin(
+  links: readonly MarkdownLinkHandler[],
+  urlTransform?: (url: string, key: string) => string,
+): (() => (tree: AutolinkMdastNode) => void) | undefined {
+  const schemes = markdownLinkSchemes(links).filter(
+    (scheme) => scheme !== 'http' && scheme !== 'https' && scheme !== 'mailto',
+  )
+  if (!schemes.length) return undefined
+  const pattern = new RegExp(`(?:${schemes.map(escapeRegExp).join('|')}):\\/\\/[^\\s<>"]+`, 'giu')
+  return () => (tree: AutolinkMdastNode): void => {
+    const visit = (node: AutolinkMdastNode): void => {
+      if (SKIP_AUTOLINK_NODES.has(node.type) || !Array.isArray(node.children)) return
+      const nextChildren: AutolinkMdastNode[] = []
+      let mutated = false
+      for (const child of node.children) {
+        if (child.type !== 'text' || typeof child.value !== 'string' || !child.value.includes('://')) {
+          visit(child)
+          nextChildren.push(child)
+          continue
+        }
+        const value = child.value
+        pattern.lastIndex = 0
+        let lastIndex = 0
+        let matched = false
+        for (let match = pattern.exec(value); match; match = pattern.exec(value)) {
+          const start = match.index
+          if (start > 0 && /[A-Za-z0-9_+.-]/u.test(value[start - 1]!)) continue
+          const candidate = trimAutolinkTrailing(match[0])
+          if (!candidate || !resolveMarkdownLink(links, candidate)) continue
+          if (urlTransform && !urlTransform(candidate, 'href')) continue
+          if (start > lastIndex) {
+            nextChildren.push({ type: 'text', value: value.slice(lastIndex, start) })
+          }
+          nextChildren.push({
+            type: 'link',
+            url: candidate,
+            children: [{ type: 'text', value: candidate }],
+          })
+          lastIndex = start + candidate.length
+          matched = true
+        }
+        if (matched) {
+          if (lastIndex < value.length) {
+            nextChildren.push({ type: 'text', value: value.slice(lastIndex) })
+          }
+          mutated = true
+        } else {
+          nextChildren.push(child)
+        }
+      }
+      if (mutated) node.children = nextChildren
+    }
+    visit(tree)
+  }
+}
+
+function markdownUrlTransform(
+  url: string,
+  key?: string,
+  links: readonly MarkdownLinkHandler[] = [],
+): string {
   if (url.startsWith('codex-file-citation:') || url.startsWith('codex-git-action:')) return url
   if (key === 'href' && localFileUrl(url)) return url
+  if (key === 'href' && markdownLinkScheme(url) && resolveMarkdownLink(links, url)) return url
   return defaultUrlTransform(url)
 }
 
 const MathRendererContext = createContext<MarkdownMathRenderer | undefined>(undefined)
 const FileLinkHandlersContext = createContext<readonly MarkdownFileLinkHandler[]>([])
+const LinkHandlersContext = createContext<readonly MarkdownLinkHandler[]>([])
 
 const minimumMarkdownColumnWidth = 72
 
@@ -466,15 +590,19 @@ function lineFragmentChildren(children: ReactNode, active?: boolean): ReactNode 
 export function MarkdownMathProvider({
   renderer,
   fileLinks = [],
+  links = [],
   children,
 }: {
   renderer: MarkdownMathRenderer | undefined
   fileLinks?: readonly MarkdownFileLinkHandler[]
+  links?: readonly MarkdownLinkHandler[]
   children: ReactNode
 }): ReactNode {
   return (
     <MathRendererContext value={renderer}>
-      <FileLinkHandlersContext value={fileLinks}>{children}</FileLinkHandlersContext>
+      <FileLinkHandlersContext value={fileLinks}>
+        <LinkHandlersContext value={links}>{children}</LinkHandlersContext>
+      </FileLinkHandlersContext>
     </MathRendererContext>
   )
 }
@@ -707,24 +835,12 @@ function SmartLink({
   ...props
 }: AnchorHTMLAttributes<HTMLAnchorElement>): ReactNode {
   const fileLinks = useContext(FileLinkHandlersContext)
+  const links = useContext(LinkHandlersContext)
   if (!href) return <span className={className}>{children}</span>
-  const details = smartLinkDetails(href, plainText(children))
-  if (!details) {
-    return (
-      <MarkdownLink
-        {...props}
-        href={href}
-        className={className}
-        preview={siteLinkPreview(href)}
-        target="_blank"
-        rel="noreferrer"
-      >
-        {children}
-      </MarkdownLink>
-    )
-  }
+  const text = plainText(children)
+  const details = smartLinkDetails(href, text)
 
-  if (details.kind === 'file') {
+  if (details?.kind === 'file') {
     const handler = resolveMarkdownFileLink(fileLinks, details.path)
     const desktopOpenFile = typeof window === 'undefined'
       ? undefined
@@ -765,7 +881,7 @@ function SmartLink({
     )
   }
 
-  if (details.kind === 'git') {
+  if (details?.kind === 'git') {
     const content = (
       <>
         <GitActionIcon action={details.action} />
@@ -787,6 +903,70 @@ function SmartLink({
       </MarkdownLink>
     ) : (
       <span className={gitClass} title={details.cwd}>{content}</span>
+    )
+  }
+
+  const linkHandler = href ? resolveMarkdownLink(links, href) : undefined
+  if (linkHandler && href) {
+    const inlineCode = hasInlineCode(children)
+    const presentation = linkHandler.present?.({
+      href,
+      ...(text !== undefined ? { text } : {}),
+      children,
+      ...(className ? { className } : {}),
+      hasInlineCode: inlineCode,
+    })
+    const preview = presentation?.preview === false
+      ? undefined
+      : presentation?.preview ?? href
+    const externalHttp = Boolean(siteLinkPreview(href))
+    return (
+      <MarkdownLink
+        {...props}
+        href={href}
+        preview={preview}
+        title={presentation?.title ?? props.title}
+        data-link-handler={linkHandler.id}
+        className={[
+          'smart-link',
+          inlineCode ? 'smart-link-code' : '',
+          presentation?.className,
+          className,
+        ].filter(Boolean).join(' ')}
+        {...(externalHttp ? { target: '_blank', rel: 'noreferrer' } : {})}
+        onClick={(event) => {
+          props.onClick?.(event)
+          if (
+            event.defaultPrevented
+            || event.button !== 0
+            || event.metaKey
+            || event.ctrlKey
+            || event.shiftKey
+            || event.altKey
+          ) return
+          if (openMarkdownLink(links, { href, ...(text !== undefined ? { text } : {}) }, event.currentTarget)) {
+            event.preventDefault()
+          }
+        }}
+      >
+        {presentation?.icon}
+        <span>{presentation?.label ?? children}</span>
+      </MarkdownLink>
+    )
+  }
+
+  if (!details) {
+    return (
+      <MarkdownLink
+        {...props}
+        href={href}
+        className={className}
+        preview={siteLinkPreview(href)}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {children}
+      </MarkdownLink>
     )
   }
 
@@ -826,18 +1006,24 @@ export function MarkdownContent({
   urlTransform?: (url: string, key: string) => string
 }): ReactNode {
   const math = useContext(MathRendererContext)
+  const links = useContext(LinkHandlersContext)
   const shimmerMode = useContext(WorkingShimmerContext)
   const shimmerLatestHeader = shimmerMode === 'latest-header'
   const shimmerAll = shimmerMode === true || shimmerMode === 'all'
   const Math = math?.component
   const markdownSource = math?.preprocess ? math.preprocess(source) : source
+  const customAutolinkPlugin = useMemo(
+    () => createCustomSchemeAutolinkPlugin(links, urlTransform),
+    [links, urlTransform],
+  )
   const remarkPlugins = useMemo(
     () => [
       ...markdownPlugins,
+      ...(customAutolinkPlugin ? [customAutolinkPlugin] : []),
       ...(shimmerLatestHeader ? [remarkLatestShimmerHeader] : []),
       ...(math ? math.remarkPlugins : []),
     ],
-    [math, shimmerLatestHeader],
+    [customAutolinkPlugin, math, shimmerLatestHeader],
   )
   const components = useMemo<Components>(() => {
     const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'): NonNullable<Components['h1']> => (
@@ -911,7 +1097,7 @@ export function MarkdownContent({
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         skipHtml
-        urlTransform={(url, key) => markdownUrlTransform(urlTransform ? urlTransform(url, key) : url, key)}
+        urlTransform={(url, key) => markdownUrlTransform(urlTransform ? urlTransform(url, key) : url, key, links)}
         components={components}
       >
         {markdownSource}

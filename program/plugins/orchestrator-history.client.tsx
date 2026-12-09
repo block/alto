@@ -41,7 +41,7 @@ export const AgentHistoryMessage = memo(function AgentHistoryMessage({ message, 
   return <article className={'agent-history-message is-' + message.role}>
     <span className="agent-history-role">{message.role === 'user' ? 'Instructions' : 'Agent'}</span>
     <Traces traces={message.tracesBefore} />
-    {message.text && <MarkdownMathProvider renderer={state.math} fileLinks={state.fileLinks}>
+    {message.text && <MarkdownMathProvider renderer={state.math} fileLinks={state.fileLinks} links={state.links}>
       <MarkdownContent source={message.text} className="activity-markdown" codeBlock={CodeBlock} />
     </MarkdownMathProvider>}
     {message.images?.map((image, index) => <img key={index} src={image.url} alt={image.name} />)}

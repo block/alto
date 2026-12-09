@@ -679,7 +679,7 @@ export function ConversationSurface({
           {state.activities.length === 0 && !requests.length && surface.emptyState !== 'none' && (
             <div className="empty-state"><div className="empty-orbit"><Bot size={30} /><span /><span /></div></div>
           )}
-          <MarkdownMathProvider renderer={markdownState.math} fileLinks={markdownState.fileLinks}>
+          <MarkdownMathProvider renderer={markdownState.math} fileLinks={markdownState.fileLinks} links={markdownState.links}>
             <ActivityTimeline
               items={state.activities}
               markdown={surface.markdown ?? true}

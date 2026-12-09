@@ -1,15 +1,18 @@
 import { createMarkdownContentRenderer } from './markdown-content.js'
 import type { Context } from 'cordis'
 import type { BrowserPlugin, ClientUiService } from '../../src/client/plugin-api.js'
-import type {
-  ClientMarkdownService,
-  ClientMarkdownSnapshot,
-  MarkdownCodeBlockRegistration,
-  MarkdownCodeBlockRenderer,
-  MarkdownFileLinkHandler,
-  MarkdownFileLinkRegistration,
-  MarkdownMathRegistration,
-  MarkdownMathRenderer,
+import {
+  normalizeMarkdownLinkScheme,
+  type ClientMarkdownService,
+  type ClientMarkdownSnapshot,
+  type MarkdownCodeBlockRegistration,
+  type MarkdownCodeBlockRenderer,
+  type MarkdownFileLinkHandler,
+  type MarkdownFileLinkRegistration,
+  type MarkdownLinkHandler,
+  type MarkdownLinkRegistration,
+  type MarkdownMathRegistration,
+  type MarkdownMathRenderer,
 } from './markdown-api.js'
 import styles from './markdown.css'
 
@@ -31,9 +34,10 @@ function preferred<T extends PrioritizedRenderer>(renderers: Map<string, T>): T 
 export class MarkdownRendererRegistry implements ClientMarkdownService {
   private readonly codeBlocks = new Map<string, MarkdownCodeBlockRenderer>()
   private readonly fileLinks = new Map<string, MarkdownFileLinkHandler>()
+  private readonly links = new Map<string, MarkdownLinkHandler>()
   private readonly math = new Map<string, MarkdownMathRenderer>()
   private readonly listeners = new Set<() => void>()
-  private state: ClientMarkdownSnapshot = { revision: 0, codeBlocks: [], fileLinks: [] }
+  private state: ClientMarkdownSnapshot = { revision: 0, codeBlocks: [], fileLinks: [], links: [] }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -120,22 +124,56 @@ export class MarkdownRendererRegistry implements ClientMarkdownService {
     }
   }
 
+  registerLink(
+    owner: Context,
+    handler: MarkdownLinkHandler,
+  ): MarkdownLinkRegistration {
+    for (const scheme of handler.schemes ?? []) {
+      if (!normalizeMarkdownLinkScheme(scheme)) {
+        throw new Error(`Markdown link handler "${handler.id}" declared an invalid or forbidden scheme "${scheme}"`)
+      }
+    }
+    let active = false
+    const dispose = owner.effect(() => {
+      if (this.links.has(handler.id)) {
+        throw new Error(`Markdown link handler "${handler.id}" is already registered`)
+      }
+      active = true
+      this.links.set(handler.id, handler)
+      this.emit()
+      return () => {
+        active = false
+        if (this.links.get(handler.id) === handler) this.links.delete(handler.id)
+        this.emit()
+      }
+    }, `clientMarkdown.registerLink(${JSON.stringify(handler.id)})`)
+
+    return {
+      dispose: async () => {
+        if (active) await dispose()
+      },
+    }
+  }
+
   dispose(): void {
     this.codeBlocks.clear()
     this.fileLinks.clear()
+    this.links.clear()
     this.math.clear()
     this.listeners.clear()
-    this.state = { revision: this.state.revision + 1, codeBlocks: [], fileLinks: [] }
+    this.state = { revision: this.state.revision + 1, codeBlocks: [], fileLinks: [], links: [] }
   }
 
   private emit(): void {
     const codeBlocks = prioritized(this.codeBlocks)
     const fileLinks = prioritized(this.fileLinks)
+    const links = prioritized(this.links)
     const math = preferred(this.math)
     this.state = {
       revision: this.state.revision + 1,
       codeBlocks,
       fileLinks,
+      links,
       ...(math ? { math } : {}),
     }
     for (const listener of this.listeners) listener()

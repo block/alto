@@ -43,3 +43,69 @@ it('shares active code and math renderers with externally registered panes', asy
     markdown.dispose()
   }
 })
+
+it('autolinks, renders, and cleans up custom-scheme Markdown link handlers', async () => {
+  const context = new Context()
+  const markdown = new MarkdownRendererRegistry()
+  const Content = createMarkdownContentRenderer(markdown)
+  const fiber = await context.plugin((ctx) => {
+    markdown.registerLink(ctx, {
+      id: 'acme-links',
+      schemes: ['acme'],
+      priority: 100,
+      matches: (href) => /^acme:\/\/item\/[a-z0-9-]+$/iu.test(href),
+      present: ({ href, text }) => {
+        const id = href.slice('acme://item/'.length)
+        const bare = !text || text.trim() === href
+        return {
+          ...(bare ? { label: `Item ${id}` } : {}),
+          icon: <span data-acme-icon="true" />,
+          className: 'smart-link-acme',
+          preview: href,
+        }
+      },
+    })
+  })
+  const source = [
+    'See (acme://item/42).',
+    'Explicit [custom title](acme://item/99) and invalid acme://bad/path.',
+    'Code `acme://item/7` and prefix foo_acme://item/8 stay literal.',
+    '',
+    '```text',
+    'acme://item/10',
+    '```',
+  ].join('\n')
+  const render = (urlTransform?: (url: string, key: string) => string) => renderToStaticMarkup(
+    <Content source={source} className="activity-markdown" {...(urlTransform ? { urlTransform } : {})} />,
+  )
+
+  try {
+    const html = render()
+    expect(html).toContain('href="acme://item/42"')
+    expect(html).toContain('data-link-handler="acme-links"')
+    expect(html).toContain('smart-link-acme')
+    expect(html).toContain('data-acme-icon="true"')
+    expect(html).toContain('<span>Item 42</span></a>).')
+    expect(html).toContain('href="acme://item/99"')
+    expect(html).toContain('<span>custom title</span>')
+    expect(html).not.toContain('href="acme://bad/path"')
+    expect(html).not.toContain('href="acme://item/7"')
+    expect(html).not.toContain('href="acme://item/8"')
+    expect(html).not.toContain('href="acme://item/10"')
+
+    // Untrusted Markdown callers that strip non-HTTP schemes continue to strip custom links.
+    const restricted = render((url) => (url.startsWith('https://') ? url : ''))
+    expect(restricted).not.toContain('href="acme://item/42"')
+    expect(restricted).not.toContain('data-link-handler="acme-links"')
+
+    await fiber.dispose()
+    const afterDispose = render()
+    expect(afterDispose).not.toContain('href="acme://item/42"')
+    expect(afterDispose).not.toContain('href="acme://item/99"')
+    expect(afterDispose).not.toContain('data-link-handler="acme-links"')
+    expect(afterDispose).toContain('See (acme://item/42).')
+  } finally {
+    await fiber.dispose()
+    markdown.dispose()
+  }
+})

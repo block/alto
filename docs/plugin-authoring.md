@@ -198,6 +198,8 @@ ctx.clientMarkdown.registerCodeBlock(ctx, {
 
 Keep parsing, asynchronous rendering, security policy, styles, and teardown in that fiber. The conversation surface only dispatches the fenced source and language through `clientMarkdown`.
 
+Custom Markdown links follow the same pattern. Inject `clientMarkdown` and call `ctx.clientMarkdown.registerLink(ctx, { id, schemes, priority, matches, present, open })` to recognize custom URL schemes (or domain-specific links), autolink bare `<scheme>://...` URLs in Markdown text, customize their chip presentation inside Alto's link preview wrapper, and handle unmodified primary clicks. Forbidden schemes (`javascript`, `vbscript`, `data`) are rejected automatically, and unloading the fiber restores literal text and default link handling cleanly.
+
 Desktop browser surfaces are the one additional fixed capability. Inject `clientNativeViews`, check `available()`, and create a view from a mounted React page. Keep the returned handle in that component and call `destroy()` from its effect cleanup. Report its current `getBoundingClientRect()` through `setBounds`, hide it when an application overlay is open, and provide a normal web fallback. Only HTTP and HTTPS URLs cross this boundary. The plugin still owns the URL, placement, controls, storage, and lifecycle; the kernel only owns the sandboxed Electron primitive and persistent browser session.
 
 `registerSurface` targets one exact descriptor ID. `registerKind` deliberately replaces the renderer for every surface of a kind in that scope. Prefer the exact form for independent features. A client-only entry is valid when it does not need server state; a server-only entry is valid for tools, turn middleware, or generic declarative contributions.

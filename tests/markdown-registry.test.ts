@@ -2,9 +2,12 @@ import { Context, type Plugin } from 'cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { MarkdownRendererRegistry } from '../program/plugins/markdown.client.js'
 import {
+  markdownLinkSchemes,
   openMarkdownFileLink,
+  openMarkdownLink,
   resolveMarkdownCodeBlock,
   resolveMarkdownFileLink,
+  resolveMarkdownLink,
 } from '../program/plugins/markdown-api.js'
 
 describe('Markdown renderer registry', () => {
@@ -136,6 +139,71 @@ describe('Markdown renderer registry', () => {
         .toBeUndefined()
     } finally {
       await fiber.dispose()
+      registry.dispose()
+    }
+  })
+  it('registers custom link handlers by priority and removes them on fiber teardown', async () => {
+    const context = new Context()
+    const registry = new MarkdownRendererRegistry()
+    const fallbackOpen = vi.fn().mockReturnValue(true)
+    const primaryOpen = vi.fn().mockReturnValue(false)
+    const fallbackFiber = await context.plugin((ctx) => {
+      registry.registerLink(ctx, {
+        id: 'acme-fallback',
+        schemes: ['acme'],
+        priority: 10,
+        matches: (href) => href.startsWith('acme://'),
+        open: fallbackOpen,
+      })
+    })
+    const primaryFiber = await context.plugin((ctx) => {
+      registry.registerLink(ctx, {
+        id: 'acme-primary',
+        schemes: ['ACME:'],
+        priority: 100,
+        matches: (href) => href.toLowerCase().startsWith('acme://'),
+        open: primaryOpen,
+      })
+    })
+
+    try {
+      expect(markdownLinkSchemes(registry.snapshot().links)).toEqual(['acme'])
+      expect(resolveMarkdownLink(registry.snapshot().links, 'ACME://item/42')?.id).toBe('acme-primary')
+
+      const origin = {} as HTMLElement
+      expect(openMarkdownLink(registry.snapshot().links, { href: 'acme://item/42' }, origin)).toBe(true)
+      expect(primaryOpen).toHaveBeenCalledWith({ href: 'acme://item/42' }, origin)
+      expect(fallbackOpen).toHaveBeenCalledWith({ href: 'acme://item/42' }, origin)
+
+      await primaryFiber.dispose()
+      expect(resolveMarkdownLink(registry.snapshot().links, 'acme://item/42')?.id).toBe('acme-fallback')
+
+      await fallbackFiber.dispose()
+      expect(resolveMarkdownLink(registry.snapshot().links, 'acme://item/42')).toBeUndefined()
+      expect(markdownLinkSchemes(registry.snapshot().links)).toEqual([])
+    } finally {
+      await primaryFiber.dispose()
+      await fallbackFiber.dispose()
+      registry.dispose()
+    }
+  })
+
+  it('rejects forbidden or invalid custom link schemes', () => {
+    const context = new Context()
+    const registry = new MarkdownRendererRegistry()
+    try {
+      for (const scheme of ['javascript', 'data', 'vbscript', '123bad', '']) {
+        expect(() => registry.registerLink(context, {
+          id: `bad-${scheme || 'empty'}`,
+          schemes: [scheme],
+          matches: () => true,
+        })).toThrow(/invalid or forbidden scheme/i)
+      }
+      expect(resolveMarkdownLink([{
+        id: 'catch-all',
+        matches: () => true,
+      }], 'javascript:alert(1)')).toBeUndefined()
+    } finally {
       registry.dispose()
     }
   })

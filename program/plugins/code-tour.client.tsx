@@ -488,7 +488,7 @@ function TourPane({
           </div>
         )}
         {tour && tour.stops.length > 0 && (
-          <MarkdownMathProvider renderer={markdownState.math} fileLinks={markdownState.fileLinks}>
+          <MarkdownMathProvider renderer={markdownState.math} fileLinks={markdownState.fileLinks} links={markdownState.links}>
             <article className="code-tour-document">
               <header className="code-tour-intro">
                 <MarkdownContent className="activity-markdown code-tour-markdown" source={tour.intro} label="Tour overview" />

@@ -210,6 +210,7 @@ const RenderedMarkdownEditor = memo(function RenderedMarkdownEditor({
       <MarkdownMathProvider
         renderer={mathRenderer}
         fileLinks={markdownState.fileLinks}
+        links={markdownState.links}
       >
         <MarkdownContent
           className="activity-markdown markdown-viewer-document"
