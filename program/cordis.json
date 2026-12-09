@@ -644,7 +644,7 @@
             {
               "id": "vertical-tabs",
               "name": "Vertical Tabs",
-              "description": "Adds a resizable side tab column that can collapse to icons, and switches between it and the top tabs.",
+              "description": "Adds a resizable side tab column that can collapse to icons or hide entirely, and switches between it and the top tabs.",
               "client": "plugins/vertical-tabs.client.tsx",
               "enabled": false,
               "config": {},
@@ -654,6 +654,14 @@
                   "name": "Vertical Tabs Shortcuts",
                   "description": "Switches tab orientation with Command-Shift-B and collapses the side tab column with Command-B.",
                   "client": "plugins/hotkeys-vertical-tabs.client.ts",
+                  "enabled": true,
+                  "config": {}
+                },
+                {
+                  "id": "vertical-tabs-swipe",
+                  "name": "Vertical Tabs Swipe",
+                  "description": "Hides the side tab column with a two-finger swipe left on the trackpad and reveals it with a swipe right.",
+                  "client": "plugins/vertical-tabs-swipe.client.ts",
                   "enabled": true,
                   "config": {}
                 }

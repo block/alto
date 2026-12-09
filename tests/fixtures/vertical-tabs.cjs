@@ -21,6 +21,7 @@ async function check() {
       import workspaceTabsAppearancePlugin from './program/plugins/workspace-tabs-appearance.client';
       import interfaceAppearancePlugin from './program/plugins/interface-appearance.client';
       import verticalHotkeysPlugin from './program/plugins/hotkeys-vertical-tabs.client';
+      import verticalSwipePlugin from './program/plugins/vertical-tabs-swipe.client';
       import {HotkeysService} from './program/plugins/hotkeys.client';
       import {ThemeController} from './program/plugins/theme.client';
       import {parseWorkspaceLayout} from './program/plugins/workspace-layout-state';
@@ -52,7 +53,14 @@ async function check() {
       }};
       const hotkeys=new HotkeysService(ui,{leader:'Alt'});
       const controls=fiber(interfaceAppearancePlugin),appearance=fiber(workspaceTabsAppearancePlugin),material=fiber(workspaceMaterialPlugin),groups=fiber(groupsPlugin),vertical=fiber(ctx=>{verticalTabsPlugin(ctx);
-        verticalHotkeysPlugin({...ctx,clientVerticalTabs:registry.verticalTabs,clientHotkeys:{registerAction:(owner,action)=>hotkeys.registerAction(owner,action)}})});
+        verticalHotkeysPlugin({...ctx,clientVerticalTabs:registry.verticalTabs,clientHotkeys:{registerAction:(owner,action)=>hotkeys.registerAction(owner,action)}});
+        verticalSwipePlugin({...ctx,clientVerticalTabs:registry.verticalTabs})});
+      window.verticalTabs=()=>registry.verticalTabs;
+      window.wheel=deltaX=>document.querySelector('.workspace-view:not([hidden]) .workspace-pane-conversation, .workspace-view:not([hidden]) .test-pane').dispatchEvent(new WheelEvent('wheel',{deltaX,deltaY:0,deltaMode:0,bubbles:true}));
+      window.swipeState=()=>{const rail=document.querySelector('.vertical-tab-rail'),header=document.querySelector('.workspace-view:not([hidden]) .workspace-chat-pane > .workspace-pane-header'),reveal=document.querySelector('.vertical-tab-rail-reveal');
+        return {width:rail.getBoundingClientRect().width,swiping:rail.dataset.swiping!==undefined,hidden:rail.classList.contains('is-hidden'),inert:rail.inert,
+          tabWidth:rail.querySelector('.workspace-tabs').getBoundingClientRect().width,headerPadding:parseFloat(getComputedStyle(header).paddingInlineStart),
+          reveal:reveal?{left:reveal.getBoundingClientRect().left,opacity:getComputedStyle(reveal).opacity}:undefined,stored:JSON.parse(localStorage.getItem('codex-cordis.vertical-tabs')??'null')}};
       window.enableGroups=groups.enable;window.disableGroups=groups.disable;
       window.enableVertical=vertical.enable;window.disableVertical=vertical.disable;
       window.enableMaterial=material.enable;window.disableMaterial=material.disable;
@@ -1248,6 +1256,65 @@ async function check() {
       }
     }
     await run('unmountPreview();endOuterAppearance()')
+
+    // A two-finger swipe moves the rail with the fingers, then settles by flick or position.
+    await run("document.documentElement.dataset.desktopPlatform='darwin';verticalTabs().setOrientation('vertical');verticalTabs().setCollapsed(false);verticalTabs().setHidden(false);click('[data-workspace-tab=a]');mountPreview()")
+    window.setContentSize(1200, 760)
+    await finishMotion()
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+    let swipe = await run('swipeState()')
+    const openWidth = swipe.width, openPadding = swipe.headerPadding
+    assert.ok(openWidth > 150, 'The rail starts open ' + JSON.stringify(swipe))
+    for (const delta of [10, 30, 30]) { await run('wheel(' + delta + ')'); await settle() }
+    swipe = await run('swipeState()')
+    assert.equal(swipe.swiping, true, 'The rail follows the gesture')
+    assert.ok(Math.abs(swipe.width - (openWidth - 70)) < 1, 'Finger travel maps one to one onto the rail ' + JSON.stringify(swipe))
+    assert.ok(Math.abs(swipe.tabWidth - openWidth) < 1, 'Tab rows keep their open width while the rail clips them ' + JSON.stringify(swipe))
+    await capture('swipe-closing')
+    // Lifting the fingers starts a decaying momentum tail, which releases the rail.
+    for (const delta of [26, 22, 18, 15, 12]) { await run('wheel(' + delta + ')'); await settle() }
+    await pause(320)
+    swipe = await run('swipeState()')
+    assert.deepEqual([swipe.width, swipe.swiping, swipe.hidden, swipe.inert, swipe.stored.hidden], [0, false, true, true, true], 'A quick swipe left hides the rail ' + JSON.stringify(swipe))
+    assert.ok(swipe.reveal && swipe.reveal.left >= 80 && swipe.reveal.opacity === '1', 'The reveal control sits after the window buttons ' + JSON.stringify(swipe))
+    assert.ok(swipe.headerPadding >= 115, 'The pane title clears the window buttons and reveal control ' + JSON.stringify(swipe))
+    await capture('swipe-hidden')
+    // A slow, short drag right springs back.
+    for (const delta of [-8, -8, -8, -8, -8]) { await run('wheel(' + delta + ')'); await pause(30) }
+    swipe = await run('swipeState()')
+    assert.ok(swipe.swiping && Math.abs(swipe.width - 40) < 1, 'Revealing follows the fingers too ' + JSON.stringify(swipe))
+    assert.ok(swipe.headerPadding + swipe.width >= 100, 'The pane title stays clear of the reveal control while the rail moves ' + JSON.stringify(swipe))
+    await capture('swipe-opening')
+    await pause(320)
+    swipe = await run('swipeState()')
+    assert.deepEqual([swipe.width, swipe.hidden], [0, true], 'A short slow drag settles back hidden ' + JSON.stringify(swipe))
+    for (const delta of [-10, -30, -30, -26, -22, -18, -15]) { await run('wheel(' + delta + ')'); await settle() }
+    await pause(320)
+    swipe = await run('swipeState()')
+    assert.deepEqual([Math.round(swipe.width), swipe.hidden, swipe.reveal.opacity, swipe.headerPadding], [Math.round(openWidth), false, '0', openPadding], 'A quick swipe right reveals the rail ' + JSON.stringify(swipe))
+    // Incidental sideways overflow in the transcript does not claim the swipe.
+    await run("(()=>{const feed=document.querySelector('.workspace-view:not([hidden]) .conversation-feed-content');const wide=document.createElement('p');wide.id='wide-line';wide.textContent='x'.repeat(600);wide.style.whiteSpace='nowrap';feed.append(wide)})()")
+    assert.ok(await run("(()=>{const feed=document.querySelector('.workspace-view:not([hidden]) .conversation-feed');return feed.scrollWidth>feed.clientWidth+8&&getComputedStyle(feed).overflowX==='auto'})()"), 'The transcript overflows sideways')
+    for (const delta of [10, 30, 30]) { await run("document.getElementById('wide-line').dispatchEvent(new WheelEvent('wheel',{deltaX:" + delta + ",deltaY:0,deltaMode:0,bubbles:true}))"); await settle() }
+    swipe = await run('swipeState()')
+    assert.ok(swipe.swiping && swipe.width < openWidth, 'A swipe over an overflowing transcript still moves the rail ' + JSON.stringify(swipe))
+    await pause(120)
+    await run("verticalTabs().setHidden(false);document.getElementById('wide-line').remove()")
+    await pause(400)
+    // Swiping back while the hide's momentum is still arriving takes over at once.
+    for (const delta of [10, 30, 30, 26, 22, 18, 15, 12]) { await run('wheel(' + delta + ')'); await settle() }
+    swipe = await run('swipeState()')
+    const hiding = swipe.width
+    assert.ok(swipe.hidden && hiding < openWidth, 'The hide is released into its spring ' + JSON.stringify(swipe))
+    for (const delta of [-6, -20]) { await run('wheel(' + delta + ')'); await settle() }
+    swipe = await run('swipeState()')
+    assert.ok(swipe.swiping && swipe.width > 0, 'A reverse swipe during momentum moves the rail without waiting ' + JSON.stringify(swipe))
+    for (const delta of [-30, -26, -22, -18, -15]) { await run('wheel(' + delta + ')'); await settle() }
+    await pause(320)
+    swipe = await run('swipeState()')
+    assert.deepEqual([Math.round(swipe.width), swipe.hidden], [Math.round(openWidth), false], 'The reverse swipe reveals the rail ' + JSON.stringify(swipe))
+    await capture('swipe-shown')
+    await run('unmountPreview()')
     await run('teardown()')
     console.log('Vertical tab browser checks passed')
   } finally {

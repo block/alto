@@ -25,6 +25,63 @@
 .vertical-tab-rail.is-collapsed { width: var(--vertical-tab-collapsed-width); }
 .vertical-tab-rail.is-resizing { transition: none; user-select: none; }
 
+/* Hidden, the rail closes to nothing and the content sheet reaches the window edge. */
+.vertical-tab-rail.is-hidden,
+html[data-desktop-platform='darwin'] .vertical-tab-rail.is-hidden { width: 0; }
+
+/* While hidden or moving, the rail clips its contents at their open width
+   instead of reflowing them, so it slides like a drawer. Motion is driven
+   frame by frame from script, so the rail has no width transition then. */
+.vertical-tab-rail:is(.is-hidden, [data-swiping]) { overflow: hidden; }
+.vertical-tab-rail:is(.is-hidden, [data-swiping]) > :not(.vertical-tab-rail-resize) {
+  width: var(--vertical-tab-rail-open-width);
+  flex-shrink: 0;
+}
+.vertical-tab-rail[data-swiping] { transition: none; }
+
+/* The reveal control takes the first slot of the title band, after the window buttons. */
+.vertical-tab-rail-reveal {
+  position: fixed;
+  z-index: 40;
+  top: calc((var(--control-default) + var(--space-2) - var(--control-compact)) / 2);
+  left: var(--space-2);
+  width: var(--control-compact);
+  height: var(--control-compact);
+  color: var(--muted);
+  -webkit-app-region: no-drag;
+}
+.vertical-tab-rail-reveal:not(.is-active) {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-desktop-platform='darwin'] .vertical-tab-rail-reveal {
+  top: calc((var(--control-default) + var(--space-2) - var(--control-compact)) / 2 + 2px);
+  left: 84px;
+}
+
+/* The top-left pane title keeps its own inset unless the window buttons and
+   reveal control would cover it. While the rail moves, script sets the
+   clearance on that header as the rail's edge passes beneath the buttons. */
+.workspace-body {
+  --vertical-tab-hidden-leading: calc(var(--space-2) + var(--control-compact) + var(--space-2));
+}
+html[data-desktop-platform='darwin'] .workspace-body {
+  --vertical-tab-hidden-leading: calc(84px + var(--control-compact) + var(--space-2));
+}
+.workspace-body:has(> .vertical-tab-rail:is(.is-hidden, [data-swiping])) :is(
+  .workspace-chat-pane:not(.workspace-typed-pane) > .workspace-pane-header,
+  .workspace-typed-pane:not(:has(.alto-pane-header)) > .workspace-pane-header
+):not(.workspace-split-vertical > .workspace-split-second *):not(.workspace-split-horizontal > .workspace-split-second *) {
+  padding-inline-start: max(
+    var(--workspace-column-inset, var(--pane-chrome-gutter)),
+    var(--vertical-tab-title-clearance, var(--vertical-tab-hidden-leading))
+  );
+}
+.workspace-body:has(> .vertical-tab-rail:is(.is-hidden, [data-swiping])) .alto-pane-header:not(.workspace-split-vertical > .workspace-split-second *):not(.workspace-split-horizontal > .workspace-split-second *) {
+  padding-inline-start: max(var(--space-3), var(--vertical-tab-title-clearance, var(--vertical-tab-hidden-leading)));
+}
+
 /* Renaming needs room for the input, so a collapsed rail widens until it finishes. */
 .vertical-tab-rail.is-collapsed:has(.workspace-tab.is-renaming) { width: var(--vertical-tab-rail-width); }
 
