@@ -106,7 +106,7 @@ describe('program profile metadata', () => {
     expect(entries.get('work-contexts')?.children?.some((entry) => entry.id === 'work-actions'))
       .toBe(true)
     expect(entries.get('work-contexts')?.children?.map((entry) => entry.id))
-      .toEqual(['work-actions', 'local-workspace-registration'])
+      .toEqual(['work-actions', 'local-workspace-registration', 'working-directory'])
     expect(entries.get('local-workspace-registration')).toMatchObject({
       enabled: true,
       module: 'plugins/local-workspace-registration.ts',

@@ -56,8 +56,10 @@ html[data-desktop-platform='darwin'] .vertical-tab-rail.is-hidden { width: 0; }
   pointer-events: none;
 }
 html[data-desktop-platform='darwin'] .vertical-tab-rail-reveal {
-  top: calc((var(--control-default) + var(--space-2) - var(--control-compact)) / 2 + 2px);
-  left: 84px;
+  --vertical-tab-reveal-drop: 2px;
+  --vertical-tab-reveal-left: 84px;
+  top: calc((var(--control-default) + var(--space-2) - var(--control-compact)) / 2 + var(--vertical-tab-reveal-drop));
+  left: var(--vertical-tab-reveal-left);
 }
 
 /* The top-left pane title keeps its own inset unless the window buttons and
