@@ -1311,7 +1311,10 @@ function ActivityTurn({
       : 'Details'
 
   return (
-    <section className={`activity-turn ${active ? 'activity-turn-running' : 'activity-turn-completed'}${latest ? ' activity-turn-latest' : ''}${stopped ? ' activity-turn-stopped' : ''}${hasLiveTrace ? ' activity-turn-live-trace' : ''}`}>
+    <section
+      className={`activity-turn ${active ? 'activity-turn-running' : 'activity-turn-completed'}${latest ? ' activity-turn-latest' : ''}${stopped ? ' activity-turn-stopped' : ''}${hasLiveTrace ? ' activity-turn-live-trace' : ''}`}
+      {...(prompts[0] ? { 'data-turn-prompt-id': prompts[0].id } : {})}
+    >
       {prompts.map((item) => <MemoizedActivityCard item={item} markdown={markdown} codeBlock={codeBlock} onOpenImage={onOpenImage} visible={visible} key={item.id} />)}
       <button
         className={`activity-turn-summary${active || !expandable ? ' activity-turn-summary-static' : ''}`}

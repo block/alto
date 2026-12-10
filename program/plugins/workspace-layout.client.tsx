@@ -692,6 +692,31 @@ function initialLayout(state: ClientSessionSnapshot): WorkspaceLayoutState {
   return { version: 2, activeViewId: view.id, views: [view] }
 }
 
+function samePaneThread(
+  left: ThreadSummary | undefined,
+  right: ThreadSummary | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return left.id === right.id
+    && left.title === right.title
+    && left.preview === right.preview
+    && left.cwd === right.cwd
+    && left.createdAt === right.createdAt
+    && left.recencyAt === right.recencyAt
+    && left.projectId === right.projectId
+    && left.projectRef?.source === right.projectRef?.source
+    && left.projectRef?.id === right.projectRef?.id
+    && left.gitInfo?.branch === right.gitInfo?.branch
+    && left.gitInfo?.sha === right.gitInfo?.sha
+    && left.gitInfo?.originUrl === right.gitInfo?.originUrl
+    && left.modelProvider === right.modelProvider
+    && left.status?.type === right.status?.type
+    && (left.status?.activeFlags?.length ?? 0) === (right.status?.activeFlags?.length ?? 0)
+    && (left.status?.activeFlags ?? []).every((flag, index) => flag === right.status?.activeFlags?.[index])
+    && left.canAcceptDirectInput === right.canAcceptDirectInput
+}
+
 function paneSnapshotEqual(
   left: ClientSessionSnapshot,
   right: ClientSessionSnapshot,
@@ -699,8 +724,7 @@ function paneSnapshotEqual(
   return left.connected === right.connected
     && left.harness?.codex.status === right.harness?.codex.status
     && left.threadId === right.threadId
-    && left.threads === right.threads
-    && left.history === right.history
+    && samePaneThread(currentThread(left), currentThread(right))
     && left.projects === right.projects
     && left.activeProjectId === right.activeProjectId
     && left.projectScope === right.projectScope
@@ -802,7 +826,11 @@ function ThreadPicker({
   close: () => void
   selected: (thread?: ThreadSummary) => void
 }): ReactNode {
-  const threads = state.threads.filter((thread) => threadMatchesPane(thread, pane)).slice(0, 12)
+  const liveThreads = useSyncExternalStore(
+    session.subscribe,
+    () => session.snapshot().threads,
+  )
+  const threads = liveThreads.filter((thread) => threadMatchesPane(thread, pane)).slice(0, 12)
   const project = state.projects.find((candidate) => candidate.id === pane.projectId)
     ?? state.projects.find((candidate) => candidate.primaryRoot === pane.workspace)
   const newChat = (): void => {
@@ -1056,11 +1084,10 @@ function PaneRuntime({
 
   useEffect(() => changedRef.current(state), [
     state.activeProjectId,
-    state.history,
     state.projectScope,
     state.session.workspace,
     state.threadId,
-    state.threads,
+    thread,
   ])
 
   useLayoutEffect(() => {
@@ -2384,19 +2411,38 @@ function WorkspaceLayout({
   }, [host, hostConnectionEpoch, layoutPersistenceRetry])
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layout))
-    } catch {
-      // The live layout remains usable when persistence is unavailable.
+    if (!layoutPersistenceReady.current && layout !== initialLayoutRef.current) {
+      layoutChangedBeforeRestore.current = true
     }
-    if (!layoutPersistenceReady.current) {
-      if (layout !== initialLayoutRef.current) layoutChangedBeforeRestore.current = true
-      return
+    let flushed = false
+    const persist = (): void => {
+      if (flushed) return
+      flushed = true
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layout))
+      } catch {
+        // The live layout remains usable when persistence is unavailable.
+      }
+      if (!layoutPersistenceReady.current) return
+      void host.call(
+        WORKSPACE_LAYOUT_WRITE_METHOD,
+        layout as unknown as JsonValue,
+      ).catch(() => undefined)
     }
-    void host.call(
-      WORKSPACE_LAYOUT_WRITE_METHOD,
-      layout as unknown as JsonValue,
-    ).catch(() => undefined)
+    // Debounce layout serialization so bursts of state updates never block
+    // typing with repeated synchronous localStorage writes.
+    const timer = window.setTimeout(persist, 400)
+    const flushOnLeave = (): void => {
+      window.clearTimeout(timer)
+      persist()
+    }
+    window.addEventListener('pagehide', flushOnLeave)
+    window.addEventListener('beforeunload', flushOnLeave)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', flushOnLeave)
+      window.removeEventListener('beforeunload', flushOnLeave)
+    }
   }, [host, layout])
 
   const updateView = (viewId: string, update: (view: WorkspaceView) => WorkspaceView): void => {

@@ -27,6 +27,7 @@ describe('activity timeline window', () => {
     const html = renderToStaticMarkup(<ActivityTimeline items={prompts(30)} markdown={false} />)
     expect(html).not.toContain('data-activity-id="user:5"')
     expect(html).toContain('data-activity-id="user:6"')
+    expect(html).toContain('data-turn-prompt-id="user:6"')
     expect(html).toContain('data-activity-id="user:29"')
     expect(html).toContain('Show earlier activity')
   })

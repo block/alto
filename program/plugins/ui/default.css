@@ -892,6 +892,7 @@ button { color: inherit; }
   min-height: 0;
   flex: 1 1 0;
   overflow-y: auto;
+  contain: layout style;
   padding: 30px max(24px, calc((100% - 780px) / 2));
 }
 
@@ -1225,6 +1226,11 @@ pre.activity-content {
   margin-top: 0;
 }
 
+.activity-streaming-markdown > .activity-markdown:not(:last-child) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4rem;
+}
+
 .activity-streaming-markdown > .activity-markdown + .activity-markdown {
   margin-top: 15px;
 }
@@ -1291,6 +1297,11 @@ pre.activity-content {
 
 .activity-turn-file-handoff .file-change-card {
   margin: 0;
+}
+
+.activity-turn:not(.activity-turn-running):not(.activity-turn-latest) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 18rem;
 }
 
 /* Give a newly submitted turn its own viewport. The feed's existing smooth
@@ -2257,6 +2268,10 @@ details pre {
   transition: none;
 }
 
+.composer-editor:not(.composer-editor-measure) {
+  contain: strict;
+}
+
 .composer-editor-measure {
   position: absolute;
   inset: 0 0 auto;
@@ -2265,6 +2280,7 @@ details pre {
   overflow: hidden;
   visibility: hidden;
   pointer-events: none;
+  contain: layout style;
   transition: none;
 }
 

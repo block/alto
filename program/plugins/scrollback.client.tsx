@@ -147,9 +147,20 @@ function activityTops(
   const tops = new Map<string, number>()
   if (!wanted.size) return tops
   const feedRect = feed.getBoundingClientRect()
-  for (const card of feed.querySelectorAll<HTMLElement>('[data-activity-id]')) {
-    const activityId = card.dataset.activityId
+  // Measure turn containers first so reading off-screen positions uses each
+  // turn's content-visibility box without forcing layout of skipped children.
+  for (const turn of feed.querySelectorAll<HTMLElement>('[data-turn-prompt-id]')) {
+    const activityId = turn.dataset.turnPromptId
     if (!activityId || !wanted.has(activityId)) continue
+    tops.set(
+      activityId,
+      turn.getBoundingClientRect().top - feedRect.top + feed.scrollTop,
+    )
+    if (tops.size === wanted.size) return tops
+  }
+  for (const card of feed.querySelectorAll<HTMLElement>('.activity-user[data-activity-id]')) {
+    const activityId = card.dataset.activityId
+    if (!activityId || !wanted.has(activityId) || tops.has(activityId)) continue
     tops.set(
       activityId,
       card.getBoundingClientRect().top - feedRect.top + feed.scrollTop,
@@ -249,45 +260,55 @@ export function ScrollbackSurface({
     if (!parent || !feed) return
     feedRef.current = feed
     let frame: number | undefined
+    let layoutDirty = true
+    let cachedTop = 0
+    let cachedHeight = 0
 
     const measure = (): void => {
       frame = undefined
-      const parentRect = parent.getBoundingClientRect()
-      const feedRect = feed.getBoundingClientRect()
-      const tops = activityTops(feed, promptIdsRef.current)
-      promptTopsRef.current = tops
+      if (layoutDirty || !promptTopsRef.current.size) {
+        layoutDirty = false
+        const parentRect = parent.getBoundingClientRect()
+        const feedRect = feed.getBoundingClientRect()
+        cachedTop = Math.round(feedRect.top - parentRect.top)
+        cachedHeight = Math.round(feedRect.height)
+        promptTopsRef.current = activityTops(feed, promptIdsRef.current)
+      }
       const focus = feed.scrollTop + Math.min(120, feed.clientHeight * 0.25)
       const next: ScrollMetrics = {
-        top: Math.round(feedRect.top - parentRect.top),
-        height: Math.round(feedRect.height),
+        top: cachedTop,
+        height: cachedHeight,
         scrollHeight: feed.scrollHeight,
         clientHeight: feed.clientHeight,
         scrollTop: Math.round(feed.scrollTop),
         currentPrompt: currentPromptAt(
-          promptPositions(promptIdsRef.current, tops),
+          promptPositions(promptIdsRef.current, promptTopsRef.current),
           focus,
         ),
       }
       setMetrics((current) => metricsEqual(current, next) ? current : next)
     }
-    const schedule = (): void => {
+    const schedule = (needsLayout: boolean): void => {
+      if (needsLayout) layoutDirty = true
       if (frame === undefined) frame = window.requestAnimationFrame(measure)
     }
-    const resize = new ResizeObserver(schedule)
-    const mutation = new MutationObserver(schedule)
+    const scheduleLayout = (): void => schedule(true)
+    const scheduleScroll = (): void => schedule(false)
+    const resize = new ResizeObserver(scheduleLayout)
+    const mutation = new MutationObserver(scheduleLayout)
     const content = feed.querySelector<HTMLElement>('.conversation-feed-content')
     resize.observe(feed)
     resize.observe(parent)
     if (content) resize.observe(content)
     mutation.observe(feed, { childList: true, subtree: true })
-    feed.addEventListener('scroll', schedule, { passive: true })
-    schedule()
+    feed.addEventListener('scroll', scheduleScroll, { passive: true })
+    scheduleLayout()
 
     return () => {
       if (frame !== undefined) window.cancelAnimationFrame(frame)
       resize.disconnect()
       mutation.disconnect()
-      feed.removeEventListener('scroll', schedule)
+      feed.removeEventListener('scroll', scheduleScroll)
       feedRef.current = null
     }
   }, [paneId, promptIds.length, state.harness?.program.revision, state.threadId, visible])

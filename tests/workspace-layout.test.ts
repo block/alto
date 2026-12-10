@@ -473,6 +473,13 @@ describe('workspace layout', () => {
 
     expect(refreshed.navigation?.entries).toHaveLength(1)
     expect(refreshed.thread).toEqual(refreshedThread)
+
+    const ticked = recordWorkspacePaneLocation(refreshed, {
+      workspace: first.workspace,
+      projectId: 'project-one',
+      thread: { ...refreshedThread, updatedAt: refreshedThread.updatedAt + 10 },
+    })
+    expect(ticked).toBe(refreshed)
     expect(parseWorkspaceLayout({
       version: 2,
       activeViewId: 'view-1',

@@ -10,6 +10,7 @@ import { agentSelection } from './ui/agent-selection.js'
 import { ComposerModelPicker, type ComposerPickerFocus } from './ui/composer-model-picker.js'
 import { ConversationPaneOverlay } from './ui/conversation-overlay.js'
 import { currentSessionModelSummary } from './ui/model-defaults.js'
+import { useStoreSelector } from './ui/store-selector.js'
 import styles from './agent-switcher.css'
 
 const TOGGLE_MOUNT = `[data-ui-contribution="${AGENT_SWITCHER_TOGGLE}"]`
@@ -31,14 +32,17 @@ function useToggleMount(ui: ClientUiService): HTMLElement | null {
   return mount
 }
 
-function AgentSwitcherChrome({ session, ui }: { session: ClientSessionService; ui: ClientUiService }): ReactNode {
-  const mount = useToggleMount(ui)
-  const state = useSyncExternalStore(session.subscribe, session.snapshot)
-  const activeOverlay = useSyncExternalStore(ui.overlays.subscribe, ui.overlays.snapshot)
+function agentSwitcherLabel(state: import('./session-api.js').ClientSessionSnapshot): string {
   const summary = currentSessionModelSummary(state)
   const agent = agentSelection(state.providers ?? [], state.providerId ?? 'codex', state.agentConfig)
+  return `Model and reasoning: ${agent.label} · ${agent.locationLabel} · ${summary.model} · ${summary.effort}`
+}
+
+function AgentSwitcherChrome({ session, ui }: { session: ClientSessionService; ui: ClientUiService }): ReactNode {
+  const mount = useToggleMount(ui)
+  const label = useStoreSelector(session, agentSwitcherLabel)
+  const activeOverlay = useSyncExternalStore(ui.overlays.subscribe, ui.overlays.snapshot)
   const open = activeOverlay === AGENT_SWITCHER_OVERLAY
-  const label = `Model and reasoning: ${agent.label} · ${agent.locationLabel} · ${summary.model} · ${summary.effort}`
   return mount ? createPortal(
     <button className={`${clientStyles.iconButton} agent-switcher-trigger`} type="button"
       data-hotkey-action={AGENT_SWITCHER_ACTION} aria-label={label} aria-haspopup="dialog"
