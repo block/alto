@@ -206,6 +206,24 @@ export function WorkspaceTabGroups({ orientation = 'horizontal', layout, change,
   }
 
   const shortcuts = tabGroupShortcutTargets(layout)
+  const shortcutIndexByGroup = new Map<string, number>()
+  const shortcutIndexByTab = new Map<string, number>()
+  for (let index = 0; index < shortcuts.length; index += 1) {
+    const target = shortcuts[index]!
+    if (target.groupId) {
+      if (!shortcutIndexByGroup.has(target.groupId)) shortcutIndexByGroup.set(target.groupId, index)
+    } else if (!shortcutIndexByTab.has(target.id)) {
+      shortcutIndexByTab.set(target.id, index)
+    }
+  }
+  const groupsById = new Map((layout.groups ?? []).map((group) => [group.id, group]))
+  const membersByGroup = new Map<string, WorkspaceLayoutState['views']>()
+  for (const candidate of layout.views) {
+    if (!candidate.groupId) continue
+    const list = membersByGroup.get(candidate.groupId)
+    if (list) list.push(candidate)
+    else membersByGroup.set(candidate.groupId, [candidate])
+  }
   const seen = new Set<string>()
   return <div className="workspace-tabs workspace-tabs-with-groups" role="tablist" aria-label="Workspaces" aria-orientation={orientation}
     onDragStartCapture={(event) => {
@@ -237,11 +255,11 @@ export function WorkspaceTabGroups({ orientation = 'horizontal', layout, change,
       clearDrag()
     }}>
     {layout.views.map((view) => {
-      const group = layout.groups?.find((candidate) => candidate.id === view.groupId)
+      const group = view.groupId ? groupsById.get(view.groupId) : undefined
       const first = group && !seen.has(group.id)
       if (group) seen.add(group.id)
-      const members = group ? layout.views.filter((candidate) => candidate.groupId === group.id) : []
-      const active = members.some((member) => member.id === layout.activeViewId)
+      const members = group ? membersByGroup.get(group.id) ?? [] : []
+      const active = first ? members.some((member) => member.id === layout.activeViewId) : false
       const threadIds = first && group?.collapsed ? [...new Set(members.flatMap((member) =>
         workspacePaneIds(member.root).flatMap((paneId) => {
           const threadId = workspacePane(member.root, paneId)?.thread?.id
@@ -249,7 +267,9 @@ export function WorkspaceTabGroups({ orientation = 'horizontal', layout, change,
         }),
       ))] : []
       const descriptionId = group ? `${statusId}-${encodeURIComponent(group.id)}` : undefined
-      const shortcutIndex = shortcuts.findIndex((target) => group ? target.groupId === group.id : target.id === view.id)
+      const shortcutIndex = group
+        ? shortcutIndexByGroup.get(group.id) ?? -1
+        : shortcutIndexByTab.get(view.id) ?? -1
       return <Fragment key={view.id}>
         {first && group && <button
           type="button"

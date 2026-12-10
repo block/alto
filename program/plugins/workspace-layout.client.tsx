@@ -266,6 +266,7 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
   private tabTargets: readonly WorkspaceTabTarget[] = []
   private paneSelection = '[]'
   private revision = 0
+  private addonRevision = 0
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -273,6 +274,8 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
   }
 
   snapshot = (): number => this.revision
+
+  addonSnapshot = (): number => this.addonRevision
 
   available(): boolean {
     return this.controller !== undefined
@@ -459,7 +462,7 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
     })) {
       this.tabTargets = tabs
       this.paneSelection = paneSelection
-      this.emit()
+      this.emit(false)
     }
     return () => {
       if (this.controller === controller) this.controller = undefined
@@ -631,8 +634,9 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
     this.listeners.clear()
   }
 
-  private emit(): void {
+  private emit(addonsChanged = true): void {
     this.revision += 1
+    if (addonsChanged) this.addonRevision += 1
     for (const listener of this.listeners) listener()
   }
 }
@@ -2219,7 +2223,7 @@ function WorkspaceLayout({
     workspaceGlobalSnapshot,
     workspaceGlobalSnapshotEqual,
   )
-  const addonRevision = useSyncExternalStore(registry.subscribe, registry.snapshot)
+  const addonRevision = useSyncExternalStore(registry.subscribe, registry.addonSnapshot)
   const hostConnectionEpoch = useSyncExternalStore(
     host.subscribe,
     () => host.snapshot().connectionEpoch,
@@ -2411,11 +2415,16 @@ function WorkspaceLayout({
   }, [host, hostConnectionEpoch, layoutPersistenceRetry])
 
   useEffect(() => {
-    if (!layoutPersistenceReady.current && layout !== initialLayoutRef.current) {
-      layoutChangedBeforeRestore.current = true
+    if (!layoutPersistenceReady.current) {
+      if (layout !== initialLayoutRef.current) layoutChangedBeforeRestore.current = true
+    } else {
+      void host.call(
+        WORKSPACE_LAYOUT_WRITE_METHOD,
+        layout as unknown as JsonValue,
+      ).catch(() => undefined)
     }
     let flushed = false
-    const persist = (): void => {
+    const persistLocal = (): void => {
       if (flushed) return
       flushed = true
       try {
@@ -2423,18 +2432,12 @@ function WorkspaceLayout({
       } catch {
         // The live layout remains usable when persistence is unavailable.
       }
-      if (!layoutPersistenceReady.current) return
-      void host.call(
-        WORKSPACE_LAYOUT_WRITE_METHOD,
-        layout as unknown as JsonValue,
-      ).catch(() => undefined)
     }
-    // Debounce layout serialization so bursts of state updates never block
-    // typing with repeated synchronous localStorage writes.
-    const timer = window.setTimeout(persist, 400)
+    // Defer synchronous localStorage serialization off the tab-click frame.
+    const timer = window.setTimeout(persistLocal, 150)
     const flushOnLeave = (): void => {
       window.clearTimeout(timer)
-      persist()
+      persistLocal()
     }
     window.addEventListener('pagehide', flushOnLeave)
     window.addEventListener('beforeunload', flushOnLeave)
@@ -3188,6 +3191,21 @@ function WorkspaceLayout({
           key={view.id}
           onAuxClick={(event) => {
             if (event.button === 1) closeView(view.id)
+          }}
+          onPointerDown={(event) => {
+            // Activate immediately on primary press so clicks feel instant and
+            // small trackpad movement on a draggable tab cannot swallow them.
+            if (
+              renaming
+              || !event.isPrimary
+              || event.button !== 0
+              || event.metaKey
+              || event.ctrlKey
+              || event.altKey
+              || event.shiftKey
+            ) return
+            registry.showPage()
+            setLayout((current) => activateWorkspaceTab(current, view.id))
           }}
           onClick={() => {
             if (renaming) return

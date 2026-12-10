@@ -69,7 +69,7 @@
     color-mix(in srgb, white 4%, transparent));
   --ui-composer-glass-lighting: linear-gradient(180deg, var(--ui-composer-glass-light), transparent 34%);
   --composer-placeholder-ink: light-dark(#9298a9, #808696);
-  background: var(--ui-composer-glass-lighting), var(--ui-composer-glass-tone);
+  background: var(--ui-composer-glass-tone);
   box-shadow: var(--ui-glass-raised), var(--composer-resting-shadow);
 }
 
@@ -89,6 +89,10 @@
 }
 
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  :root .composer {
+    background: var(--ui-composer-glass-lighting), var(--ui-composer-glass-fill);
+  }
+
   :root :is(.steer-queue, .turn-progress-pill) {
     background: var(--ui-glass-control-lighting), var(--ui-glass-panel-fill);
   }

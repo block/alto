@@ -629,12 +629,7 @@ html[data-alto-motion='expressive'] {
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tabbar, .vertical-tab-rail) .workspace-tab:not(.workspace-tab-group-member):not(.workspace-tab-group-label) {
-    transition:
-      background-color var(--motion-normal) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out),
-      border-color var(--motion-fast) var(--motion-ease-out),
-      box-shadow var(--motion-normal) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
+    transition: transform var(--motion-fast) var(--motion-ease-snap);
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tabbar, .vertical-tab-rail) .workspace-tab:not([data-tab-drop]):active {
