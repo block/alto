@@ -694,6 +694,24 @@
               "client": "plugins/todo.client.tsx",
               "enabled": true,
               "config": {}
+            },
+            {
+              "id": "chat-search",
+              "name": "Chat Search",
+              "description": "Searches messages inside each chat pane with match highlights and keyboard navigation.",
+              "client": "plugins/chat-search.client.tsx",
+              "enabled": true,
+              "config": {},
+              "children": [
+                {
+                  "id": "chat-search-hotkeys",
+                  "name": "Chat Search Shortcuts",
+                  "description": "Opens in-chat search with Command-F or Leader-/ and steps through matches with Command-G.",
+                  "client": "plugins/chat-search-hotkeys.client.ts",
+                  "enabled": true,
+                  "config": {}
+                }
+              ]
             }
           ]
         },

@@ -104,11 +104,14 @@ export class ConversationScrollController {
     this.feed.addEventListener('pointerdown', this.onUserIntent, { passive: true })
     this.feed.addEventListener('keydown', this.onKeyDown)
     this.feed.addEventListener(CONVERSATION_FOLLOW_LATEST_EVENT, this.onFollowLatest)
-    this.resizeObserver = new ResizeObserver(this.onResize)
-    this.resizeObserver.observe(this.content)
-    // A growing composer shrinks the feed without resizing its content.
-    this.resizeObserver.observe(this.feed)
-    this.refresh()
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(this.onResize)
+      this.resizeObserver.observe(this.content)
+      // A growing composer shrinks the feed without resizing its content.
+      this.resizeObserver.observe(this.feed)
+    } else {
+      this.refresh()
+    }
   }
 
   dispose(): void {

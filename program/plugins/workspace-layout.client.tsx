@@ -266,6 +266,7 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
   private tabTargets: readonly WorkspaceTabTarget[] = []
   private paneSelection = '[]'
   private revision = 0
+  private addonRevision = 0
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -273,6 +274,8 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
   }
 
   snapshot = (): number => this.revision
+
+  addonSnapshot = (): number => this.addonRevision
 
   available(): boolean {
     return this.controller !== undefined
@@ -459,7 +462,7 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
     })) {
       this.tabTargets = tabs
       this.paneSelection = paneSelection
-      this.emit()
+      this.emit(false)
     }
     return () => {
       if (this.controller === controller) this.controller = undefined
@@ -631,8 +634,9 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
     this.listeners.clear()
   }
 
-  private emit(): void {
+  private emit(addonsChanged = true): void {
     this.revision += 1
+    if (addonsChanged) this.addonRevision += 1
     for (const listener of this.listeners) listener()
   }
 }
@@ -692,6 +696,31 @@ function initialLayout(state: ClientSessionSnapshot): WorkspaceLayoutState {
   return { version: 2, activeViewId: view.id, views: [view] }
 }
 
+function samePaneThread(
+  left: ThreadSummary | undefined,
+  right: ThreadSummary | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return left.id === right.id
+    && left.title === right.title
+    && left.preview === right.preview
+    && left.cwd === right.cwd
+    && left.createdAt === right.createdAt
+    && left.recencyAt === right.recencyAt
+    && left.projectId === right.projectId
+    && left.projectRef?.source === right.projectRef?.source
+    && left.projectRef?.id === right.projectRef?.id
+    && left.gitInfo?.branch === right.gitInfo?.branch
+    && left.gitInfo?.sha === right.gitInfo?.sha
+    && left.gitInfo?.originUrl === right.gitInfo?.originUrl
+    && left.modelProvider === right.modelProvider
+    && left.status?.type === right.status?.type
+    && (left.status?.activeFlags?.length ?? 0) === (right.status?.activeFlags?.length ?? 0)
+    && (left.status?.activeFlags ?? []).every((flag, index) => flag === right.status?.activeFlags?.[index])
+    && left.canAcceptDirectInput === right.canAcceptDirectInput
+}
+
 function paneSnapshotEqual(
   left: ClientSessionSnapshot,
   right: ClientSessionSnapshot,
@@ -699,8 +728,7 @@ function paneSnapshotEqual(
   return left.connected === right.connected
     && left.harness?.codex.status === right.harness?.codex.status
     && left.threadId === right.threadId
-    && left.threads === right.threads
-    && left.history === right.history
+    && samePaneThread(currentThread(left), currentThread(right))
     && left.projects === right.projects
     && left.activeProjectId === right.activeProjectId
     && left.projectScope === right.projectScope
@@ -802,7 +830,11 @@ function ThreadPicker({
   close: () => void
   selected: (thread?: ThreadSummary) => void
 }): ReactNode {
-  const threads = state.threads.filter((thread) => threadMatchesPane(thread, pane)).slice(0, 12)
+  const liveThreads = useSyncExternalStore(
+    session.subscribe,
+    () => session.snapshot().threads,
+  )
+  const threads = liveThreads.filter((thread) => threadMatchesPane(thread, pane)).slice(0, 12)
   const project = state.projects.find((candidate) => candidate.id === pane.projectId)
     ?? state.projects.find((candidate) => candidate.primaryRoot === pane.workspace)
   const newChat = (): void => {
@@ -1056,11 +1088,10 @@ function PaneRuntime({
 
   useEffect(() => changedRef.current(state), [
     state.activeProjectId,
-    state.history,
     state.projectScope,
     state.session.workspace,
     state.threadId,
-    state.threads,
+    thread,
   ])
 
   useLayoutEffect(() => {
@@ -2192,7 +2223,7 @@ function WorkspaceLayout({
     workspaceGlobalSnapshot,
     workspaceGlobalSnapshotEqual,
   )
-  const addonRevision = useSyncExternalStore(registry.subscribe, registry.snapshot)
+  const addonRevision = useSyncExternalStore(registry.subscribe, registry.addonSnapshot)
   const hostConnectionEpoch = useSyncExternalStore(
     host.subscribe,
     () => host.snapshot().connectionEpoch,
@@ -2384,19 +2415,37 @@ function WorkspaceLayout({
   }, [host, hostConnectionEpoch, layoutPersistenceRetry])
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layout))
-    } catch {
-      // The live layout remains usable when persistence is unavailable.
-    }
     if (!layoutPersistenceReady.current) {
       if (layout !== initialLayoutRef.current) layoutChangedBeforeRestore.current = true
-      return
+    } else {
+      void host.call(
+        WORKSPACE_LAYOUT_WRITE_METHOD,
+        layout as unknown as JsonValue,
+      ).catch(() => undefined)
     }
-    void host.call(
-      WORKSPACE_LAYOUT_WRITE_METHOD,
-      layout as unknown as JsonValue,
-    ).catch(() => undefined)
+    let flushed = false
+    const persistLocal = (): void => {
+      if (flushed) return
+      flushed = true
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(layout))
+      } catch {
+        // The live layout remains usable when persistence is unavailable.
+      }
+    }
+    // Defer synchronous localStorage serialization off the tab-click frame.
+    const timer = window.setTimeout(persistLocal, 150)
+    const flushOnLeave = (): void => {
+      window.clearTimeout(timer)
+      persistLocal()
+    }
+    window.addEventListener('pagehide', flushOnLeave)
+    window.addEventListener('beforeunload', flushOnLeave)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', flushOnLeave)
+      window.removeEventListener('beforeunload', flushOnLeave)
+    }
   }, [host, layout])
 
   const updateView = (viewId: string, update: (view: WorkspaceView) => WorkspaceView): void => {
@@ -3142,6 +3191,21 @@ function WorkspaceLayout({
           key={view.id}
           onAuxClick={(event) => {
             if (event.button === 1) closeView(view.id)
+          }}
+          onPointerDown={(event) => {
+            // Activate immediately on primary press so clicks feel instant and
+            // small trackpad movement on a draggable tab cannot swallow them.
+            if (
+              renaming
+              || !event.isPrimary
+              || event.button !== 0
+              || event.metaKey
+              || event.ctrlKey
+              || event.altKey
+              || event.shiftKey
+            ) return
+            registry.showPage()
+            setLayout((current) => activateWorkspaceTab(current, view.id))
           }}
           onClick={() => {
             if (renaming) return

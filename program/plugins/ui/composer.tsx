@@ -196,6 +196,13 @@ export function composerValueIsExternal(
 function syncComposerMeasurement(measure: HTMLDivElement | null, value: string): void {
   if (!measure) return
   const text = composerMeasurementText(value)
+  // Mutating an existing Text node updates characterData without childList
+  // churn, so document-wide subtree MutationObservers do not wake on keystrokes.
+  if (measure.childNodes.length === 1 && measure.firstChild?.nodeType === Node.TEXT_NODE) {
+    const node = measure.firstChild as Text
+    if (node.data !== text) node.data = text
+    return
+  }
   if (measure.textContent !== text) measure.textContent = text
 }
 

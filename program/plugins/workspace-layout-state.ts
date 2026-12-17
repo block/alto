@@ -111,12 +111,13 @@ const WORKSPACE_PANE_HISTORY_LIMIT = 50
 
 function sameThread(left: ThreadSummary | undefined, right: ThreadSummary | undefined): boolean {
   if (!left || !right) return left === right
+  // Omit volatile updatedAt ticks so a streaming chat does not rewrite the
+  // persisted workspace layout every second.
   return left.id === right.id
     && left.title === right.title
     && left.preview === right.preview
     && left.cwd === right.cwd
     && left.createdAt === right.createdAt
-    && left.updatedAt === right.updatedAt
     && left.recencyAt === right.recencyAt
     && left.projectId === right.projectId
     && left.projectRef?.source === right.projectRef?.source

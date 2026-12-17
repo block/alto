@@ -24,6 +24,7 @@ interface ChatOpenOperation {
 }
 
 const projectedSummaries = new WeakMap<LocalProject[], WeakMap<ThreadSummary[], ThreadSummary[]>>()
+const mergedThreadLists = new WeakMap<ThreadSummary[], WeakMap<ThreadSummary[], ThreadSummary[]>>()
 
 function agentSummaries(projects: LocalProject[], threads: ThreadSummary[]): ThreadSummary[] {
   let histories = projectedSummaries.get(projects)
@@ -39,6 +40,20 @@ function agentSummaries(projects: LocalProject[], threads: ThreadSummary[]): Thr
     histories.set(threads, summaries)
   }
   return summaries
+}
+
+function mergedThreads(nativeThreads: ThreadSummary[], summaries: ThreadSummary[]): ThreadSummary[] {
+  let bySummaries = mergedThreadLists.get(nativeThreads)
+  if (!bySummaries) mergedThreadLists.set(nativeThreads, bySummaries = new WeakMap())
+  let merged = bySummaries.get(summaries)
+  if (!merged) {
+    // Share the merged, sorted thread catalog across all mounted panes instead
+    // of rebuilding and sorting it once per tab on every catalog update.
+    merged = [...new Map([...nativeThreads, ...summaries].map((thread) => [thread.id, thread])).values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+    bySummaries.set(summaries, merged)
+  }
+  return merged
 }
 
 function isLocalDiscoverableAcpProvider(provider: AgentProviderSnapshot | undefined): boolean {
@@ -125,8 +140,7 @@ export class AgentSessionService implements ClientSessionService {
     if (previous?.projects !== native.projects || previous.native !== native.threads || previous.agents !== catalog.threads) {
       this.historyInputs = { projects: native.projects, native: native.threads, agents: catalog.threads }
       this.summaries = agentSummaries(native.projects, catalog.threads)
-      this.threads = [...new Map([...native.threads, ...this.summaries].map((thread) => [thread.id, thread])).values()]
-        .sort((a, b) => b.updatedAt - a.updatedAt)
+      this.threads = mergedThreads(native.threads, this.summaries)
     }
     if (this.nativeHistory !== native.history || this.history?.entries !== this.threads) {
       this.nativeHistory = native.history

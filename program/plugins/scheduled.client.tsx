@@ -690,8 +690,11 @@ function ScheduledDialog({
   projects: LocalProject[]
   onClose(): void
 }): ReactNode {
-  const hostState = useSyncExternalStore(host.subscribe, host.snapshot)
-  const snapshot = useMemo(() => extensionSnapshot(host), [host, hostState])
+  const rawScheduled = useSyncExternalStore(
+    host.subscribe,
+    () => host.snapshot().snapshot?.extensions[SCHEDULED_STATE],
+  )
+  const snapshot = useMemo(() => extensionSnapshot(host), [host, rawScheduled])
   const workspaces = useMemo(() => workspaceOptions(projects), [projects])
   const [selectedId, setSelectedId] = useState<string | undefined>(snapshot.tasks[0]?.id)
   const selected = snapshot.tasks.find((task) => task.id === selectedId)
@@ -915,8 +918,11 @@ function ScheduledDialog({
 
 const scheduledClient: BrowserPlugin = (ctx) => {
   function ScheduledAction(): ReactNode {
-    const hostState = useSyncExternalStore(ctx.clientHost.subscribe, ctx.clientHost.snapshot)
-    const snapshot = useMemo(() => extensionSnapshot(ctx.clientHost), [hostState])
+    const rawScheduled = useSyncExternalStore(
+      ctx.clientHost.subscribe,
+      () => ctx.clientHost.snapshot().snapshot?.extensions[SCHEDULED_STATE],
+    )
+    const snapshot = useMemo(() => extensionSnapshot(ctx.clientHost), [rawScheduled])
     const activeOverlay = useSyncExternalStore(ctx.clientUi.overlays.subscribe, ctx.clientUi.overlays.snapshot)
     const open = activeOverlay === 'scheduled'
     const [seen, setSeen] = useState<SeenCompletions | undefined>(() => storedSeenCompletions())

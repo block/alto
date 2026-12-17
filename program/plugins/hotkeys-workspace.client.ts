@@ -84,7 +84,7 @@ const hotkeysWorkspace: Plugin = (ctx) => {
     detail: 'Expand the focused pane to fill its workspace, or restore the split layout.',
     category: 'Workspace',
     binding: { kind: 'leader', key: 'f' },
-    aliases: [{ kind: 'global', key: 'f', meta: true }],
+    aliases: [{ kind: 'global', key: 'f', meta: true, shift: true }],
     enabled: () => ctx.clientWorkspaceLayout.available(),
     run: () => ctx.clientWorkspaceLayout.toggleFocusedPaneFullscreen(),
   })

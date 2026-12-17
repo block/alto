@@ -748,7 +748,7 @@ describe('hotkeys plugin', () => {
     })
     expect(actions.get('workspace.pane.fullscreen')).toMatchObject({
       binding: { kind: 'leader', key: 'f' },
-      aliases: [{ kind: 'global', key: 'f', meta: true }],
+      aliases: [{ kind: 'global', key: 'f', meta: true, shift: true }],
     })
     expect(actions.get('workspace.tab.select.1')?.binding).toEqual({ kind: 'global', key: '1', meta: true })
     expect(actions.get('workspace.pane.focus-left')).toMatchObject({

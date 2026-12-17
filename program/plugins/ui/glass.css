@@ -89,39 +89,12 @@
 }
 
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-  :root :is(.steer-queue, .turn-progress-pill) {
-    background: var(--ui-glass-control-lighting), var(--ui-glass-panel-fill);
+  :root .composer {
+    background: var(--ui-composer-glass-lighting), var(--ui-composer-glass-fill);
   }
 
-  @supports (backdrop-filter: blur(1px)) {
-    :root .composer {
-      background: var(--ui-composer-glass-lighting), var(--ui-composer-glass-fill);
-      -webkit-backdrop-filter: blur(18px) saturate(135%);
-      backdrop-filter: blur(18px) saturate(135%);
-    }
-
-    /* Let a small strip of conversation pass behind the glass. Equal changes
-       to the viewport and its bottom padding preserve the last message's
-       clearance and scroll range without moving or resizing the editor.
-       Queued messages keep their existing space above the Composer. */
-    :root .workspace-chat-pane:not(.workspace-typed-pane):has(> .workspace-pane-composer):not(:has(> .steer-queue:not([hidden]))) {
-      --ui-composer-underlap: calc(4 * var(--space-3));
-
-      > .workspace-pane-conversation {
-        margin-bottom: calc(-1 * var(--ui-composer-underlap));
-
-        &::after { content: none; }
-        > .scrollback-minimap { max-height: calc(100% - var(--ui-composer-underlap)); }
-      }
-
-      .conversation-feed {
-        padding-bottom: calc(2 * var(--ui-composer-underlap));
-        scroll-padding-bottom: var(--ui-composer-underlap);
-      }
-
-      .conversation-jump-latest { bottom: calc(var(--space-4) + var(--ui-composer-underlap)); }
-      > .workspace-pane-composer .composer-wrap { background: transparent; }
-    }
+  :root :is(.steer-queue, .turn-progress-pill) {
+    background: var(--ui-glass-control-lighting), var(--ui-glass-panel-fill);
   }
 }
 
