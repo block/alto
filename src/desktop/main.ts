@@ -15,6 +15,7 @@ import type {
 } from '../shared/native-terminals.js'
 import { nativeTerminalIpc } from '../shared/native-terminals.js'
 import { startHarness, type HarnessApp } from '../server/app.js'
+import { DesktopClientStorage } from './client-storage.js'
 import { ownedDesktopHarnessOptions } from './harness-security.js'
 import { NativeViewManager } from './native-view-manager.js'
 import { NativeTerminalManager } from './native-terminal-manager.js'
@@ -34,6 +35,9 @@ hydrateDesktopEnvironment()
 const development = process.argv.includes('--development')
 const projectRoot = process.env.ALTO_ROOT
   ?? await desktopRuntimeRoot(app.getAppPath(), app.getPath('userData'))
+const clientStorage = new DesktopClientStorage(
+  path.join(projectRoot, '.codex-cordis', 'client-storage.json'),
+)
 
 console.log(`Starting Alto Desktop from ${projectRoot}`)
 
@@ -114,10 +118,41 @@ function registerNativeViewIpc(): void {
   })
 }
 
+function assertTrustedDesktopRenderer(event: Electron.IpcMainInvokeEvent): void {
+  if (
+    !window
+    || event.sender !== window.webContents
+    || !appOrigin
+    || !trustedRendererUrl(event.senderFrame?.url ?? '', appOrigin)
+  ) {
+    throw new Error('desktop request came from an untrusted renderer')
+  }
+}
+
 function registerDesktopIpc(): void {
   ipcMain.handle(desktopIpc.openFile, (event, filePath: string) => {
     assertRenderer(event)
     return openLocalFile(filePath)
+  })
+  ipcMain.handle(desktopIpc.storageLoad, (event) => {
+    assertTrustedDesktopRenderer(event)
+    return clientStorage.load()
+  })
+  ipcMain.handle(desktopIpc.storageSetItem, (event, key: string, value: string) => {
+    assertTrustedDesktopRenderer(event)
+    return clientStorage.setItem(key, value)
+  })
+  ipcMain.handle(desktopIpc.storageRemoveItem, (event, key: string) => {
+    assertTrustedDesktopRenderer(event)
+    return clientStorage.removeItem(key)
+  })
+  ipcMain.handle(desktopIpc.storageClear, (event) => {
+    assertTrustedDesktopRenderer(event)
+    return clientStorage.clear()
+  })
+  ipcMain.handle(desktopIpc.storageSync, (event, entries: Record<string, string>) => {
+    assertTrustedDesktopRenderer(event)
+    return clientStorage.sync(entries)
   })
 }
 
@@ -323,10 +358,14 @@ app.on('before-quit', (event) => {
   quitting = true
   manager?.destroyAll()
   terminalManager?.destroyAll()
-  if (!harness || closingHarness) return
+  if (closingHarness) return
+  if (!harness && !clientStorage.hasPendingWrites()) return
   event.preventDefault()
   closingHarness = true
   const ownedHarness = harness
   harness = undefined
-  void ownedHarness.close().finally(() => app.quit())
+  void Promise.allSettled([
+    clientStorage.flush(),
+    ownedHarness?.close(),
+  ]).finally(() => app.quit())
 })

@@ -5,6 +5,7 @@ import type {
   NativeViewKeyInput,
   NativeViewState,
 } from '../shared/native-views.js'
+import type { DesktopStorageBridge } from '../shared/desktop.js'
 import type { NativeTerminalBridge } from './native-terminals.js'
 export interface NativeViewBridge {
   create(options: NativeViewCreateOptions): Promise<NativeViewState>
@@ -25,6 +26,7 @@ declare global {
       platform: string
       openFile?(path: string): Promise<void>
       onOpenSettings?(listener: () => void): () => void
+      storage?: DesktopStorageBridge
       nativeViews: NativeViewBridge
       nativeTerminals?: NativeTerminalBridge
     }

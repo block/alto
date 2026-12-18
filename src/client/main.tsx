@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.js'
+import { installPersistentStorage } from './persistent-storage.js'
 import './styles.css'
 
 const desktop = window.__ALTO_DESKTOP__
@@ -32,11 +33,23 @@ if (desktop) {
   desktop.nativeTerminals?.onKeyInput?.(dispatchNativeKeyInput)
 }
 
-const root = document.querySelector('#root')
-if (!root) throw new Error('missing #root')
+async function bootstrap(): Promise<void> {
+  if (desktop?.storage) {
+    try {
+      await installPersistentStorage(desktop.storage, window.localStorage, window)
+    } catch (error) {
+      console.error('Could not hydrate desktop localStorage', error)
+    }
+  }
 
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+  const root = document.querySelector('#root')
+  if (!root) throw new Error('missing #root')
+
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+}
+
+void bootstrap()

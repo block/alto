@@ -27,6 +27,23 @@ contextBridge.exposeInMainWorld('__ALTO_DESKTOP__', {
     ipcRenderer.on(desktopIpc.openSettings, receive)
     return () => ipcRenderer.off(desktopIpc.openSettings, receive)
   },
+  storage: {
+    load: (): Promise<Record<string, string>> => (
+      ipcRenderer.invoke(desktopIpc.storageLoad) as Promise<Record<string, string>>
+    ),
+    setItem: (key: string, value: string): Promise<void> => (
+      ipcRenderer.invoke(desktopIpc.storageSetItem, key, value) as Promise<void>
+    ),
+    removeItem: (key: string): Promise<void> => (
+      ipcRenderer.invoke(desktopIpc.storageRemoveItem, key) as Promise<void>
+    ),
+    clear: (): Promise<void> => (
+      ipcRenderer.invoke(desktopIpc.storageClear) as Promise<void>
+    ),
+    sync: (entries: Record<string, string>): Promise<void> => (
+      ipcRenderer.invoke(desktopIpc.storageSync, entries) as Promise<void>
+    ),
+  },
   nativeViews: {
     create: (options: NativeViewCreateOptions): Promise<NativeViewState> => (
       ipcRenderer.invoke(nativeViewIpc.create, options) as Promise<NativeViewState>
