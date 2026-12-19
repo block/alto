@@ -5,13 +5,15 @@ body:has(.rail-recents) .workspace-view:not([hidden]) .workspace-chat-pane:not(
   .workspace-split-horizontal:not(.is-fullscreen-first) > .workspace-split-first *,
   .workspace-split-vertical:not(.is-fullscreen-second) > .workspace-split-second *
 ) {
+  --recents-compact-width: calc(2 * var(--control-compact) + var(--space-1));
+  --recents-width: clamp(3 * var(--control-default), 23cqw, 5 * var(--control-default) + var(--control-icon));
   anchor-name: --recents-pane;
   & > .workspace-pane-header::before {
     content: '';
     order: 1;
     flex: 0 1 auto;
-    width: clamp(96px, 23cqw, 184px);
-    min-width: 60px;
+    width: var(--recents-width);
+    min-width: var(--recents-compact-width);
     height: var(--control-compact);
     anchor-name: --recents-slot;
   }
@@ -20,22 +22,22 @@ body:has(.rail-recents) .workspace-view:not([hidden]) .workspace-chat-pane:not(
 
   /* Native-style panes draw a separate toolbar underneath the actions. */
   & .workspace-local-tabbar, & .alto-pane-toolbar {
-    --alto-pane-toolbar-end-padding: calc(160px + clamp(96px, 23cqw, 184px));
+    --alto-pane-toolbar-end-padding: calc(5 * var(--control-default) + var(--recents-width));
     padding-inline-end: var(--alto-pane-toolbar-end-padding);
   }
   @container conversation-column (max-width: 480px) {
-    & > .workspace-pane-header::before { width: 60px; }
-    & > .workspace-pane-header, & .workspace-pane-actions, & .workspace-pane-action-group { gap: 2px; }
-    & .workspace-local-tabbar, & .alto-pane-toolbar { padding-inline-end: 192px; }
+    & > .workspace-pane-header::before { width: var(--recents-compact-width); }
+    & > .workspace-pane-header, & .workspace-pane-actions, & .workspace-pane-action-group { gap: calc(var(--space-1) / 2); }
+    & .workspace-local-tabbar, & .alto-pane-toolbar { padding-inline-end: calc(6 * var(--control-default)); }
   }
 }
 
 .rail-recents {
   position: fixed;
   z-index: 39;
-  top: anchor(--recents-slot top, 6px);
+  top: anchor(--recents-slot top, calc(var(--space-3) / 2));
   right: anchor(--recents-slot right, var(--space-3));
-  width: anchor-size(--recents-slot width, 164px);
+  width: anchor-size(--recents-slot width, calc(5 * var(--control-default) + var(--space-1)));
   container: recents-trigger / inline-size;
   -webkit-app-region: no-drag;
 }
@@ -75,9 +77,10 @@ body:has(.rail-recents) .workspace-view:not([hidden]) .workspace-chat-pane:not(
 
 .rail-recents-flyout {
   position: fixed;
-  top: anchor(--recents-slot bottom, 34px);
-  right: clamp(var(--space-3), anchor(--recents-slot right, var(--space-3)), anchor-size(--recents-pane width, 100vw) - 288px);
-  width: min(264px, anchor-size(--recents-pane width, 100vw) - 2 * var(--space-3));
+  --recents-menu-width: calc(8 * var(--control-default) + var(--space-2));
+  top: anchor(--recents-slot bottom, calc(var(--control-compact) + var(--space-3) / 2));
+  right: clamp(var(--space-3), anchor(--recents-slot right, var(--space-3)), anchor-size(--recents-pane width, 100vw) - var(--recents-menu-width) - 2 * var(--space-3));
+  width: min(var(--recents-menu-width), anchor-size(--recents-pane width, 100vw) - 2 * var(--space-3));
   padding-top: var(--space-2);
   -webkit-app-region: no-drag;
 }
