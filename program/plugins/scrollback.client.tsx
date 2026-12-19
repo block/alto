@@ -16,6 +16,7 @@ import type {
   ClientSurfaceProps,
 } from '../../src/client/plugin-api.js'
 import styles from './scrollback.css'
+import { scrollToConversationPosition } from './ui/conversation-scroll.js'
 import type { ClientConversationService } from './session-api.js'
 
 interface ScrollMetrics {
@@ -23,7 +24,6 @@ interface ScrollMetrics {
   height: number
   scrollHeight: number
   clientHeight: number
-  scrollTop: number
   currentPrompt: number
 }
 
@@ -42,7 +42,6 @@ const emptyMetrics: ScrollMetrics = {
   height: 0,
   scrollHeight: 0,
   clientHeight: 0,
-  scrollTop: 0,
   currentPrompt: 0,
 }
 
@@ -206,7 +205,6 @@ function metricsEqual(left: ScrollMetrics, right: ScrollMetrics): boolean {
     && left.height === right.height
     && left.scrollHeight === right.scrollHeight
     && left.clientHeight === right.clientHeight
-    && left.scrollTop === right.scrollTop
     && left.currentPrompt === right.currentPrompt
 }
 
@@ -231,7 +229,6 @@ export function ScrollbackSurface({
   }, [session, visible])
   const state = useSyncExternalStore(subscribe, snapshot, snapshot)
   const feedRef = useRef<HTMLElement | null>(null)
-  const promptTopsRef = useRef<ReadonlyMap<string, number>>(new Map())
   const [metrics, setMetrics] = useState<ScrollMetrics>(emptyMetrics)
   const [hovered, setHovered] = useState<{
     index: number
@@ -263,16 +260,17 @@ export function ScrollbackSurface({
     let layoutDirty = true
     let cachedTop = 0
     let cachedHeight = 0
+    let positions: PromptPosition[] = []
 
     const measure = (): void => {
       frame = undefined
-      if (layoutDirty || !promptTopsRef.current.size) {
+      if (layoutDirty) {
         layoutDirty = false
         const parentRect = parent.getBoundingClientRect()
         const feedRect = feed.getBoundingClientRect()
         cachedTop = Math.round(feedRect.top - parentRect.top)
         cachedHeight = Math.round(feedRect.height)
-        promptTopsRef.current = activityTops(feed, promptIdsRef.current)
+        positions = promptPositions(promptIdsRef.current, activityTops(feed, promptIdsRef.current))
       }
       const focus = feed.scrollTop + Math.min(120, feed.clientHeight * 0.25)
       const next: ScrollMetrics = {
@@ -280,11 +278,7 @@ export function ScrollbackSurface({
         height: cachedHeight,
         scrollHeight: feed.scrollHeight,
         clientHeight: feed.clientHeight,
-        scrollTop: Math.round(feed.scrollTop),
-        currentPrompt: currentPromptAt(
-          promptPositions(promptIdsRef.current, promptTopsRef.current),
-          focus,
-        ),
+        currentPrompt: currentPromptAt(positions, focus),
       }
       setMetrics((current) => metricsEqual(current, next) ? current : next)
     }
@@ -313,7 +307,7 @@ export function ScrollbackSurface({
     }
   }, [paneId, promptIds.length, state.harness?.program.revision, state.threadId, visible])
 
-  useEffect(() => setHovered(undefined), [state.activities.length, state.threadId])
+  useEffect(() => setHovered(undefined), [state.activities.length, state.threadId, visible])
 
   const promptCount = scrollbackTickCount(
     metrics.scrollHeight,
@@ -345,31 +339,20 @@ export function ScrollbackSurface({
       ? undefined
       : state.activities[activityIndex]?.id
     if (!feed || !activityId) return
-    const scroll = (): boolean => {
-      let top = promptTopsRef.current.get(activityId)
-      if (top === undefined) {
-        const tops = activityTops(feed, promptIdsRef.current)
-        promptTopsRef.current = tops
-        top = tops.get(activityId)
+    const id = CSS.escape(activityId)
+    let requested = false
+    scrollToConversationPosition(feed, () => {
+      const target = feed.querySelector(`[data-turn-prompt-id="${id}"], .activity-user[data-activity-id="${id}"]`)
+      if (!target) {
+        if (!requested) {
+          requested = true
+          document.dispatchEvent(new CustomEvent(ACTIVITY_REVEAL_EVENT, { detail: { activityId } }))
+        }
+        return undefined
       }
-      if (top === undefined) return false
-      feed.scrollTo({
-        top: scrollTopForPrompt(top, feed.scrollHeight, feed.clientHeight),
-        behavior: 'smooth',
-      })
-      return true
-    }
-    if (scroll()) return
-    document.dispatchEvent(new CustomEvent(ACTIVITY_REVEAL_EVENT, {
-      detail: { activityId },
-    }))
-    let attempts = 0
-    const scrollWhenReady = (): void => {
-      if (scroll() || attempts >= 12 || !feed.isConnected) return
-      attempts += 1
-      window.requestAnimationFrame(scrollWhenReady)
-    }
-    window.requestAnimationFrame(scrollWhenReady)
+      const top = target.getBoundingClientRect().top - feed.getBoundingClientRect().top + feed.scrollTop
+      return scrollTopForPrompt(top, feed.scrollHeight, feed.clientHeight)
+    })
   }
 
   const previewTop = hovered
@@ -400,6 +383,7 @@ export function ScrollbackSurface({
             aria-label={`Jump to prompt ${promptIndex + 1}`}
             aria-current={index === current ? 'location' : undefined}
             onFocus={(event) => showPreview(index, event.currentTarget)}
+            onBlur={() => setHovered(undefined)}
             onMouseEnter={(event) => showPreview(index, event.currentTarget)}
             onClick={() => jumpTo(index)}
             key={promptIndex}

@@ -808,12 +808,12 @@ function BufferedMessageMarkdown({
             {...(codeBlock ? { codeBlock } : {})}
           />
         )
-        if (shimmerMode !== 'latest-header') return rendered
-        const blockShimmer = latestHeaderBlockIndex === -1
-          ? true
-          : index === latestHeaderBlockIndex
-            ? 'latest-header'
-            : false
+        // Keep the same block mounted across tab switches. Remounting would
+        // discard the browser's remembered height for content-visibility.
+        let blockShimmer = shimmerMode
+        if (shimmerMode === 'latest-header') {
+          blockShimmer = latestHeaderBlockIndex === -1 || (index === latestHeaderBlockIndex && 'latest-header')
+        }
         return (
           <WorkingShimmerContext.Provider value={blockShimmer} key={`block:${index}`}>
             {rendered}
@@ -886,7 +886,6 @@ export function ActivityCard({
   const revealing = item.kind === 'agent' && displayedContent !== content
   const animating = streaming || revealing
   const articleRef = useRef<HTMLElement>(null)
-  const heightFloorRef = useRef(0)
   const questionSession = item.delivery === 'async' && ((item.questionAnswers && isAgentChatId(item.threadId ?? '')) || item.questions?.some((question) => question.options?.length))
     ? session
     : undefined
@@ -902,25 +901,32 @@ export function ActivityCard({
 
   useLayoutEffect(() => {
     const article = articleRef.current
-    if (!article) return
-    // Question forms shrink after submission. A height captured while their
-    // message was streaming must not reserve space for the removed choices.
-    if (questionSession) {
-      heightFloorRef.current = 0
-      article.style.removeProperty('min-height')
-      return
-    }
+    if (!article || questionSession) return
     if (!shouldObserveActivityHeight(item.kind, visible, animating)) return
+    let width: number | undefined
+    let floor = 0
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0]
       if (!entry) return
+      // Stabilize partial Markdown only at the width where it was measured.
+      // Let the next observation measure the natural height after a reflow.
+      const resized = width !== undefined && width !== entry.contentRect.width
+      width = entry.contentRect.width
+      if (resized) {
+        floor = 0
+        article.style.removeProperty('min-height')
+        return
+      }
       const height = Math.ceil(entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height)
-      if (height <= heightFloorRef.current) return
-      heightFloorRef.current = height
+      if (height <= floor) return
+      floor = height
       article.style.minHeight = `${height}px`
     })
     observer.observe(article)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      article.style.removeProperty('min-height')
+    }
   }, [animating, item.kind, questionSession, visible])
 
   if (item.kind === 'file') {

@@ -74,6 +74,10 @@ describe('conversation streaming follow', () => {
     expect(conversationShouldScrollUpdate(false, false, true, true, true)).toBe(false)
   })
 
+  it('follows a newly opened idle thread even when the previous one was running', () => {
+    expect(conversationShouldScrollUpdate(true, false, true, true, false)).toBe(true)
+  })
+
   it('continues following ordinary streamed activity updates', () => {
     expect(conversationShouldScrollUpdate(false, false, false, true, true)).toBe(true)
   })

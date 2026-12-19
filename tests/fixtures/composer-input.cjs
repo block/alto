@@ -78,6 +78,10 @@ async function check() {
     await command('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers })
     await command('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers })
   }
+  // CDP's imeSetComposition updates the text without dispatching the keys
+  // that open, navigate and confirm the native candidate list.
+  const imeKey = (key, flags = { isComposing: true }) => run(`editor().dispatchEvent(
+    new KeyboardEvent('keydown', ${JSON.stringify({ key, bubbles: true, cancelable: true, ...flags })}))`)
   const retained = async (text, context) => {
     const result = await run('result()')
     assert.equal(result.same && result.focused, true, context + ': native editor and focus survive')
@@ -143,6 +147,8 @@ async function check() {
     await insert(' $ima')
     await frames()
     assert.equal(await run('!!document.querySelector(".skill-picker [role=option]")'), true, 'The caret still accounts for hidden Markdown delimiters')
+    assert.equal(await imeKey('Enter'), true, 'IME confirmation does not select a suggested skill')
+    await retained('**bold** and native text $ima', 'Composition with a skill suggestion')
     await key('Tab', 'Tab', 9)
     const chosen = await retained('**bold** and native text $imagegen ', 'Skill insertion after formatted content')
     await key('Enter', 'Enter', 13)
@@ -155,9 +161,15 @@ async function check() {
     await command('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 })
     await run('publish()')
     await command('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 })
+    for (const name of ['ArrowDown', 'ArrowLeft', 'Escape', 'Enter']) {
+      assert.equal(await imeKey(name), true, `${name} stays available to the input method`)
+    }
+    assert.equal(await imeKey('Enter', { keyCode: 229 }), true, 'An IME commit key can outlive the composition flag')
     await insert('日本')
     await retained('Input: 日本', 'Native IME composition')
     assert.equal(await run('submitted.length'), 0, 'Composition does not submit a draft')
+    await key('Enter', 'Enter', 13)
+    assert.deepEqual(await run('submitted.map(({draft})=>draft.text)'), ['Input: 日本'], 'Ordinary Enter submits the committed text once')
 
     win.setContentSize(360, 800)
     await run("mount('First line')")

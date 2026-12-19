@@ -88,6 +88,8 @@ import type {
   WorkspaceOpenPaneResult,
 } from './workspace-commands-api.js'
 import { useStoreSelector } from './ui/store-selector.js'
+import { navigateButtonMenu } from './ui/menu-navigation.js'
+import { trackResizeDrag } from './ui/resize-drag.js'
 import { isAgentChatId } from './agent-chats-api.js'
 import { defaultWorkspace } from './session-defaults.js'
 import {
@@ -181,24 +183,35 @@ export function workspaceNewTabOptions(
 export interface WorkspacePickerPlacement {
   left: number
   top: number
+  above: boolean
+  maxHeight: number
 }
 
+const PROJECT_PICKER_MAX_HEIGHT = 420
+
 export function workspacePickerPlacement(
-  anchor: { right: number; bottom: number },
-  container: { left: number; top: number; width: number },
-  menuWidth: number,
+  anchor: Pick<DOMRect, 'right' | 'top' | 'bottom'>,
+  container: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
+  menu: { width: number; height: number },
   gutter = 12,
   gap = 6,
 ): WorkspacePickerPlacement {
   const availableWidth = Math.max(0, container.width - (gutter * 2))
-  const effectiveMenuWidth = Math.min(Math.max(0, menuWidth), availableWidth)
+  const effectiveMenuWidth = Math.min(Math.max(0, menu.width), availableWidth)
   const minimumLeft = gutter
   const maximumLeft = Math.max(minimumLeft, container.width - effectiveMenuWidth - gutter)
   const preferredLeft = anchor.right - container.left - effectiveMenuWidth
+  const height = Math.min(menu.height, PROJECT_PICKER_MAX_HEIGHT)
+  const bottom = Math.max(gutter, anchor.bottom - container.top + gap)
+  const top = Math.min(container.height - gutter, anchor.top - container.top - gap)
+  const below = container.height - bottom - gutter
+  const above = below < height && top - gutter > below
 
   return {
     left: Math.min(Math.max(preferredLeft, minimumLeft), maximumLeft),
-    top: Math.max(gutter, anchor.bottom - container.top + gap),
+    top: Math.max(gutter, above ? top - height : bottom),
+    above,
+    maxHeight: Math.min(PROJECT_PICKER_MAX_HEIGHT, Math.max(0, above ? top - gutter : below)),
   }
 }
 
@@ -830,6 +843,27 @@ function ThreadPicker({
   close: () => void
   selected: (thread?: ThreadSummary) => void
 }): ReactNode {
+  const picker = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const menu = picker.current
+    const title = menu?.parentElement
+    const pane = title?.closest<HTMLElement>('.workspace-chat-pane')
+    if (!menu || !title || !pane) return
+    // The title inset varies with the sidebar and macOS window controls.
+    const fit = (): void => {
+      const bounds = pane.getBoundingClientRect()
+      const anchor = title.getBoundingClientRect()
+      menu.style.left = Math.min(0, bounds.right - anchor.left - menu.offsetWidth - 12) + 'px'
+      menu.style.maxHeight = Math.max(0, Math.min(440, bounds.bottom - anchor.bottom - 17)) + 'px'
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(pane)
+    observer.observe(title)
+    const initial = menu.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? menu.querySelector('button')
+    initial?.focus()
+    return () => observer.disconnect()
+  }, [])
   const liveThreads = useSyncExternalStore(
     session.subscribe,
     () => session.snapshot().threads,
@@ -843,8 +877,14 @@ function ThreadPicker({
     close()
   }
   return (
-    <div className="workspace-thread-picker" role="menu" aria-label="Choose chat">
-      <button className="workspace-thread-new" type="button" role="menuitem" onClick={newChat}>
+    <div
+      ref={picker}
+      className="workspace-thread-picker"
+      role="menu"
+      aria-label="Choose chat"
+      onKeyDown={(event) => navigateButtonMenu(event, event.currentTarget.parentElement?.querySelector('.workspace-pane-title'), close)}
+    >
+      <button className="workspace-thread-new" type="button" role="menuitem" tabIndex={-1} onClick={newChat}>
         <MessageSquarePlus size={14} />
         <span>New chat</span>
       </button>
@@ -852,6 +892,7 @@ function ThreadPicker({
       {threads.map((thread) => (
         <button
           className="workspace-thread-option"
+          tabIndex={-1}
           type="button"
           role="menuitemradio"
           aria-checked={thread.id === state.threadId}
@@ -1110,12 +1151,21 @@ function PaneRuntime({
 
   useEffect(() => {
     if (!pickerOpen) return
+    if (!visible) {
+      setPickerOpen(false)
+      return
+    }
     const dismiss = (event: globalThis.PointerEvent): void => {
       if (!pickerRef.current?.contains(event.target as Node)) setPickerOpen(false)
     }
+    const close = (): void => setPickerOpen(false)
     window.addEventListener('pointerdown', dismiss)
-    return () => window.removeEventListener('pointerdown', dismiss)
-  }, [pickerOpen])
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('pointerdown', dismiss)
+      window.removeEventListener('blur', close)
+    }
+  }, [pickerOpen, visible])
 
   const clearRename = (): void => {
     setRenamingThreadId(undefined)
@@ -1207,6 +1257,11 @@ function PaneRuntime({
                   beginRename()
                 }}
                 onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    setPickerOpen(true)
+                    return
+                  }
                   if (event.key !== 'F2' || !thread) return
                   event.preventDefault()
                   beginRename()
@@ -1460,30 +1515,46 @@ function SplitDivider({
   split: WorkspaceSplitNode
   resize: (ratio: number) => void
 }): ReactNode {
-  const divider = useRef<HTMLButtonElement>(null)
+  const cancelResize = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(() => () => cancelResize.current?.(), [split.id, split.direction, split.ratio])
 
   const startResize = (event: ReactPointerEvent<HTMLButtonElement>): void => {
-    if (event.button !== 0) return
-    const container = divider.current?.parentElement
-    if (!container) return
+    if (!event.isPrimary || event.button !== 0 || cancelResize.current) return
+    const handle = event.currentTarget
+    const first = handle.previousElementSibling
+    const bounds = handle.parentElement?.getBoundingClientRect()
+    if (!(first instanceof HTMLElement) || !bounds) return
+    const horizontal = split.direction === 'horizontal'
+    const extent = horizontal ? bounds.width : bounds.height
+    if (!extent) return
+    const axis = horizontal ? 'clientX' : 'clientY'
+    const origin = event[axis]
+    const { pointerId } = event
     event.preventDefault()
-    const move = (pointer: PointerEvent): void => {
-      const bounds = container.getBoundingClientRect()
-      const ratio = split.direction === 'horizontal'
-        ? (pointer.clientX - bounds.left) / bounds.width
-        : (pointer.clientY - bounds.top) / bounds.height
-      resize(ratio)
-    }
-    const stop = (): void => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
-      window.removeEventListener('pointercancel', stop)
-      document.documentElement.classList.remove('is-resizing-workspace-pane')
-    }
-    document.documentElement.classList.add('is-resizing-workspace-pane')
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop)
-    window.addEventListener('pointercancel', stop)
+    const root = document.documentElement
+
+    // Preview only this branch. Publishing a layout on each move would also
+    // render the tab strip and persist the entire workspace for every sample.
+    cancelResize.current = trackResizeDrag({
+      handle,
+      pointerId,
+      initial: split.ratio,
+      valueAt: pointer => Math.max(0.2, Math.min(0.8, split.ratio + (pointer[axis] - origin) / extent)),
+      preview: ratio => {
+        first.style.flexBasis = ratio * 100 + '%'
+        handle.setAttribute('aria-valuenow', String(Math.round(ratio * 100)))
+      },
+      finish: (ratio, flushed) => {
+        cancelResize.current = undefined
+        // Resolve the last sample before restoring keyboard resize transitions.
+        if (flushed) void getComputedStyle(first).flexBasis
+        root.classList.remove('is-resizing-workspace-pane', 'is-resizing-workspace-rows')
+        first.style.removeProperty('flex-basis')
+        if (ratio !== split.ratio) resize(ratio)
+      },
+    })
+    root.classList.add('is-resizing-workspace-pane')
+    root.classList.toggle('is-resizing-workspace-rows', !horizontal)
   }
 
   const keyResize = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
@@ -1496,7 +1567,6 @@ function SplitDivider({
 
   return (
     <button
-      ref={divider}
       className="workspace-split-divider"
       type="button"
       role="separator"
@@ -2271,6 +2341,7 @@ function WorkspaceLayout({
       }
   >>([])
   const draggingViewId = useRef<string | undefined>(undefined)
+  const tabPress = useRef<{ id: string; previous: string } | undefined>(undefined)
   const tabDropTargetRef = useRef<WorkspaceTabDropTarget | undefined>(undefined)
   const renameInput = useRef<HTMLInputElement>(null)
   const workspaceRootRef = useRef<HTMLDivElement>(null)
@@ -2319,6 +2390,18 @@ function WorkspaceLayout({
   const TabRail = registry.tabRail()?.renderer
 
   useLayoutEffect(() => {
+    if (workspacePickerMenuRef.current) setWorkspacePickerOpen(false)
+    // Keyboard and recent-tab switches can target a tab outside the strip.
+    // Leave the strip still under the pointer during clicks and drags.
+    if (activePage || tabPress.current?.id === layout.activeViewId || draggingViewId.current) return
+    const frame = requestAnimationFrame(() => {
+      workspaceRootRef.current?.querySelector('.workspace-tabs .workspace-tab.is-active:not([inert])')
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [layout.activeViewId, activePage, TabRail])
+
+  useLayoutEffect(() => {
     if (!renamingViewId) return
     renameInput.current?.focus()
     renameInput.current?.select()
@@ -2326,39 +2409,56 @@ function WorkspaceLayout({
 
   useLayoutEffect(() => {
     if (!workspacePickerOpen) return
+    const root = workspaceRootRef.current
+    const anchor = workspacePickerRef.current
+    const menu = workspacePickerMenuRef.current
+    if (!root || !anchor || !menu) return
 
     const positionPicker = (): void => {
-      const root = workspaceRootRef.current
-      const anchor = workspacePickerRef.current
-      const menu = workspacePickerMenuRef.current
-      if (!root || !anchor || !menu) return
-
+      const previousHeight = menu.offsetHeight
       const placement = workspacePickerPlacement(
         anchor.getBoundingClientRect(),
         root.getBoundingClientRect(),
-        menu.getBoundingClientRect().width,
+        // A popover entrance scales its client rect. Measure layout dimensions
+        // so the final edge stays anchored even during the first frame.
+        { width: menu.offsetWidth, height: menu.scrollHeight + previousHeight - menu.clientHeight },
       )
       menu.style.left = placement.left + 'px'
       menu.style.top = placement.top + 'px'
+      menu.style.maxHeight = placement.maxHeight + 'px'
+      menu.dataset.above = String(placement.above)
+      const focused = document.activeElement
+      if (placement.maxHeight < previousHeight && focused && menu.contains(focused)) {
+        focused.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
     }
 
     positionPicker()
-    const tabScroller = workspacePickerRef.current?.parentElement
+    menu.querySelector('button')?.focus({ preventScroll: true })
+    const tabScroller = anchor.parentElement
     window.addEventListener('resize', positionPicker)
     tabScroller?.addEventListener('scroll', positionPicker, { passive: true })
     const resizeObserver = new ResizeObserver(positionPicker)
-    if (workspaceRootRef.current) resizeObserver.observe(workspaceRootRef.current)
-    if (workspacePickerMenuRef.current) resizeObserver.observe(workspacePickerMenuRef.current)
+    resizeObserver.observe(root)
+    resizeObserver.observe(menu)
+    if (tabScroller) resizeObserver.observe(tabScroller)
+    // A scroll or window resize can take the trigger entirely outside the rail.
+    const visibility = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) setWorkspacePickerOpen(false)
+    })
+    visibility.observe(anchor)
 
     return () => {
       window.removeEventListener('resize', positionPicker)
       tabScroller?.removeEventListener('scroll', positionPicker)
       resizeObserver.disconnect()
+      visibility.disconnect()
     }
   }, [workspacePickerOpen])
 
   useEffect(() => {
     if (!workspacePickerOpen) return
+    ui.overlays.open('workspace-project-picker')
     const dismiss = (event: globalThis.PointerEvent): void => {
       const target = event.target as Node
       if (
@@ -2366,9 +2466,15 @@ function WorkspaceLayout({
         && !workspacePickerMenuRef.current?.contains(target)
       ) setWorkspacePickerOpen(false)
     }
+    const dismissOnBlur = (): void => setWorkspacePickerOpen(false)
     window.addEventListener('pointerdown', dismiss)
-    return () => window.removeEventListener('pointerdown', dismiss)
-  }, [workspacePickerOpen])
+    window.addEventListener('blur', dismissOnBlur)
+    return () => {
+      ui.overlays.close('workspace-project-picker')
+      window.removeEventListener('pointerdown', dismiss)
+      window.removeEventListener('blur', dismissOnBlur)
+    }
+  }, [workspacePickerOpen, ui.overlays])
 
   useEffect(() => {
     if (!pendingSplit) return
@@ -2791,6 +2897,7 @@ function WorkspaceLayout({
   }
 
   const addView = (requestedProject?: LocalProject | null, requestedKind?: string, thread?: ThreadSummary): void => {
+    setWorkspacePickerOpen(false)
     registry.showPage()
     const kind = requestedKind ? paneKinds.find((candidate) => candidate.id === requestedKind) : undefined
     if (requestedKind && !kind) throw new Error('Workspace pane kind is not installed: ' + requestedKind)
@@ -3195,6 +3302,7 @@ function WorkspaceLayout({
           onPointerDown={(event) => {
             // Activate immediately on primary press so clicks feel instant and
             // small trackpad movement on a draggable tab cannot swallow them.
+            tabPress.current = undefined
             if (
               renaming
               || !event.isPrimary
@@ -3204,9 +3312,12 @@ function WorkspaceLayout({
               || event.altKey
               || event.shiftKey
             ) return
+            if (!activePage && !active) tabPress.current = { id: view.id, previous: layout.activeViewId }
             registry.showPage()
             setLayout((current) => activateWorkspaceTab(current, view.id))
           }}
+          onPointerUp={() => { tabPress.current = undefined }}
+          onPointerCancel={() => { tabPress.current = undefined }}
           onClick={() => {
             if (renaming) return
             registry.showPage()
@@ -3217,6 +3328,7 @@ function WorkspaceLayout({
             beginRename(view)
           }}
           onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return
             presentation.onKeyDown?.(event)
             if (event.defaultPrevented) return
             if (event.key === 'F2') {
@@ -3230,6 +3342,15 @@ function WorkspaceLayout({
             setLayout((current) => activateWorkspaceTab(current, view.id))
           }}
           onDragStart={(event) => {
+            // A drag needs the pane that was visible before the press as its
+            // docking destination. Selecting a tab alone stays instantaneous.
+            const press = tabPress.current
+            tabPress.current = undefined
+            if (press?.id === view.id) {
+              setLayout((current) => current.activeViewId === view.id
+                ? activateWorkspaceTab(current, press.previous)
+                : current)
+            }
             draggingViewId.current = view.id
             showTabDropTarget(undefined)
             event.dataTransfer.effectAllowed = 'move'
@@ -3442,15 +3563,20 @@ function WorkspaceLayout({
         </header>
       )}
       {workspacePickerOpen && (
-        <div ref={workspacePickerMenuRef} className="workspace-project-picker" role="menu" aria-label="Choose tab workspace">
+        <div
+          ref={workspacePickerMenuRef}
+          className="workspace-project-picker"
+          data-native-overlay="workspace-project-picker"
+          role="menu"
+          aria-label="Choose tab workspace"
+          onKeyDown={(event) => navigateButtonMenu(event, workspacePickerRef.current?.querySelector('button'), () => setWorkspacePickerOpen(false))}
+        >
           {newTabOptions.map((option) => (
             <button
               type="button"
               role="menuitem"
-              onClick={() => {
-                addView(option.project ?? null)
-                setWorkspacePickerOpen(false)
-              }}
+              tabIndex={-1}
+              onClick={() => addView(option.project ?? null)}
               key={option.id}
             >
               <strong>{option.label}</strong>

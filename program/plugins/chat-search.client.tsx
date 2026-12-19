@@ -35,6 +35,7 @@ import {
 } from './chat-search-model.js'
 import { ACTIVITY_REVEAL_EVENT } from './ui/activity.js'
 import { uiStyles } from './ui/appearance.js'
+import { scrollToConversationPosition } from './ui/conversation-scroll.js'
 import type {
   ClientWorkspaceLayoutService,
   WorkspacePaneAddonProps,
@@ -71,18 +72,6 @@ function paneElement(paneId: string): HTMLElement | undefined {
 
 function paneFeed(paneId: string): HTMLElement | null {
   return paneElement(paneId)?.querySelector<HTMLElement>('.conversation-feed') ?? null
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-function releaseFollowScroll(feed: HTMLElement): void {
-  if (typeof WheelEvent === 'function') {
-    feed.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: false }))
-  }
 }
 
 export class ChatSearchService implements ClientChatSearchService {
@@ -459,25 +448,23 @@ function ActiveChatSearchBar({
     if (!match || !feed) return
     lastNavigateRef.current = paneState.navigateRequest
 
-    let rect = match.range.getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) {
-      const article = [...feed.querySelectorAll<HTMLElement>('[data-activity-id]')]
-        .find((candidate) => candidate.dataset.activityId === match.activityId)
-      if (article) rect = article.getBoundingClientRect()
-    }
-    const feedRect = feed.getBoundingClientRect()
-    const targetTop = scrollTargetForMatch(
-      feedRect.top,
-      feed.scrollTop,
-      feed.scrollHeight,
-      feed.clientHeight,
-      rect.top,
-      rect.height,
-    )
-    releaseFollowScroll(feed)
-    feed.scrollTo({
-      top: targetTop,
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    scrollToConversationPosition(feed, () => {
+      if (!feed.contains(match.range.startContainer)) return undefined
+      let rect = match.range.getBoundingClientRect()
+      if (rect.width === 0 && rect.height === 0) {
+        const article = [...feed.querySelectorAll<HTMLElement>('[data-activity-id]')]
+          .find((candidate) => candidate.dataset.activityId === match.activityId)
+        if (!article) return undefined
+        rect = article.getBoundingClientRect()
+      }
+      return scrollTargetForMatch(
+        feed.getBoundingClientRect().top,
+        feed.scrollTop,
+        feed.scrollHeight,
+        feed.clientHeight,
+        rect.top,
+        rect.height,
+      )
     })
   }, [effectiveIndex, matches, paneId, paneState.navigateRequest, paneState.query])
 

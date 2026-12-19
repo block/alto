@@ -1065,6 +1065,9 @@ export function Composer({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // Let the input method handle its own navigation and confirmation keys.
+    // Chromium can report key code 229 even after isComposing has cleared.
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     if (pickerOpen) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()

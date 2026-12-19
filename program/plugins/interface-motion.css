@@ -536,6 +536,11 @@ html[data-alto-motion='expressive'] {
     animation: alto-motion-pop-down var(--motion-fast) var(--motion-ease-out) backwards;
   }
 
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-project-picker[role='menu'][data-above='true'] {
+    transform-origin: bottom center;
+    animation-name: alto-motion-pop-up;
+  }
+
   /* Bottom-right HUD overlays */
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.leader-hud, .workspace-pane-kind-picker) {
     transform-origin: bottom right;

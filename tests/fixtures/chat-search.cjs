@@ -342,6 +342,23 @@ async function check() {
     assert.equal(closed.matchHighlightSize, 0, 'All match highlights cleared on close')
     assert.equal(closed.currentHighlightSize, 0, 'Active match highlight cleared on close')
 
+    // A narrow split in a larger window must constrain its own picker.
+    await run(`
+      document.querySelector('.workspace-chat-pane').style.cssText='flex:none;width:280px;height:265px'
+      document.querySelector('.workspace-pane-title').click()
+    `)
+    await until("!!document.querySelector('.workspace-thread-picker')")
+    assert.ok(await run(`(()=>{
+      const picker=document.querySelector('.workspace-thread-picker')
+      const pane=picker.closest('.workspace-chat-pane').getBoundingClientRect()
+      const r=picker.getBoundingClientRect()
+      return r.left>=pane.left && r.right<=pane.right && r.bottom<=pane.bottom
+    })()`), 'The chat menu stays inside its pane')
+    await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))")
+    assert.ok(await run("document.activeElement.matches('.workspace-thread-new')"))
+    await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+    await until("document.activeElement.matches('.workspace-pane-title') && !document.querySelector('.workspace-thread-picker')")
+
     await run('teardown()')
     console.log('Chat search browser checks passed')
   } finally {

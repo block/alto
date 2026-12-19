@@ -29,6 +29,38 @@ body:has(.rail-recents) .workspace-view:not([hidden]) .workspace-chat-pane:not(
     & > .workspace-pane-header::before { width: var(--recents-compact-width); }
     & > .workspace-pane-header, & .workspace-pane-actions, & .workspace-pane-action-group { gap: calc(var(--space-1) / 2); }
     & .workspace-local-tabbar, & .alto-pane-toolbar { padding-inline-end: calc(6 * var(--control-default)); }
+
+    /* The recent-tabs slot competes with the directory, location and branch
+       for space. Keep the title clickable and the existing icons distinct. */
+    & > .workspace-pane-header:has(.working-directory-control, .work-target-control) {
+      & .working-directory-control, & .work-target-control { flex: none; min-width: 0; }
+      & .working-directory-trigger, & .work-target-button, & .git-pane-button {
+        width: var(--control-icon);
+        min-width: var(--control-icon);
+        justify-content: center;
+        padding-inline: 0;
+        gap: 0;
+      }
+      & .work-target-location > svg { display: block; }
+      & .working-directory-label, & .work-target-button > span, & .git-pane-button > span { width: 0; overflow: hidden; }
+      & .workspace-pane-actions button { flex-basis: var(--control-icon); width: var(--control-icon); }
+    }
+  }
+  @container conversation-column (max-width: 390px) {
+    & > .workspace-pane-header:has(.working-directory-control, .work-target-control) {
+      padding-inline-end: var(--space-1);
+      gap: 0;
+      &::before { min-width: calc(2 * var(--control-icon)); width: 0; }
+      & .workspace-pane-actions, & .workspace-pane-action-group { gap: 0; }
+      & .chat-search-trigger { flex-basis: var(--control-icon); width: var(--control-icon); }
+    }
+  }
+  @container conversation-column (max-width: 350px) {
+    & > .workspace-pane-header:has(.working-directory-control, .work-target-control) {
+      padding-inline-start: var(--space-1);
+      & .workspace-pane-title-control { gap: 0; }
+      & .workspace-pane-title { max-width: 100%; }
+    }
   }
 }
 
@@ -73,6 +105,7 @@ body:has(.rail-recents) .workspace-view:not([hidden]) .workspace-chat-pane:not(
 @container recents-trigger (max-width: 94px) {
   .rail-recents-pill .rail-recents-back { padding: 0; }
   .rail-recents-back span { display: none; }
+  .rail-recents-toggle { flex: 1; }
 }
 
 .rail-recents-flyout {

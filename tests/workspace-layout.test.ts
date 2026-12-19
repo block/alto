@@ -155,16 +155,28 @@ describe('workspace layout', () => {
 
   it('anchors the new-tab picker to the plus button and clamps it at narrow widths', () => {
     expect(workspacePickerPlacement(
-      { right: 1_100, bottom: 36 },
-      { left: 300, top: 0, width: 830 },
-      300,
-    )).toEqual({ left: 500, top: 42 })
+      { right: 1_100, top: 4, bottom: 36 },
+      { left: 300, top: 0, width: 830, height: 600 },
+      { width: 300, height: 200 },
+    )).toEqual({ left: 500, top: 42, above: false, maxHeight: 420 })
 
     expect(workspacePickerPlacement(
-      { right: 468, bottom: 36 },
-      { left: 260, top: 0, width: 220 },
-      300,
-    )).toEqual({ left: 12, top: 42 })
+      { right: 468, top: 4, bottom: 36 },
+      { left: 260, top: 0, width: 220, height: 300 },
+      { width: 300, height: 320 },
+    )).toEqual({ left: 12, top: 42, above: false, maxHeight: 246 })
+  })
+
+  it('opens the workspace menu above a low rail button and limits it to the available space', () => {
+    const anchor = { right: 200, top: 344, bottom: 376 }
+    const bounds = { left: 0, top: 20, width: 800, height: 400 }
+    expect(workspacePickerPlacement(anchor, bounds, { width: 300, height: 110 }))
+      .toEqual({ left: 12, top: 208, above: true, maxHeight: 306 })
+    expect(workspacePickerPlacement(anchor, bounds, { width: 300, height: 500 }))
+      .toEqual({ left: 12, top: 12, above: true, maxHeight: 306 })
+    // Scrolling can move the trigger outside the rail before visibility is reported.
+    expect(workspacePickerPlacement({ right: 200, top: 700, bottom: 732 }, bounds, { width: 300, height: 500 }))
+      .toEqual({ left: 12, top: 12, above: true, maxHeight: 376 })
   })
 
   it('accepts only complete browser workspace commands', () => {

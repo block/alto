@@ -608,6 +608,7 @@ export function ConversationSurface({
   const feedRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const scrollControllerRef = useRef<ConversationScrollController | null>(null)
+  const followingRef = useRef(true)
   const previousThreadRef = useRef<string | undefined>(undefined)
   const previousTurnRef = useRef(state.turn.tag)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
@@ -618,10 +619,13 @@ export function ConversationSurface({
     const feed = feedRef.current
     const content = contentRef.current
     if (!feed || !content) return
-    const controller = new ConversationScrollController(feed, content, setShowJumpToLatest)
+    const controller = new ConversationScrollController(feed, content, setShowJumpToLatest, followingRef.current)
     scrollControllerRef.current = controller
     controller.start()
     return () => {
+      // Hidden tabs retain their scroll offset. Preserve the reader's choice
+      // to stay there when the resize observer reconnects.
+      followingRef.current = controller.isFollowing()
       controller.dispose()
       if (scrollControllerRef.current === controller) scrollControllerRef.current = null
     }

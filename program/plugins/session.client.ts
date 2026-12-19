@@ -722,6 +722,10 @@ export class SessionService implements ClientSessionService {
       resumed: false,
     }, workspace)
     try {
+      if (this.state.turn.tag === 'running' && !cached?.activities.some(item => item.kind === 'user')) {
+        await this.restoreRunningHistory(thread)
+        return
+      }
       const loaded = await this.loadThread(thread)
       if (
         generation !== this.threadOpenGeneration
@@ -1213,6 +1217,29 @@ export class SessionService implements ClientSessionService {
     }
   }
 
+  /** A running thread is already attached. Read its missing history without
+   * resuming the runtime or replacing activity received while the page loads. */
+  private async restoreRunningHistory(thread: ThreadSummary): Promise<void> {
+    const selection = this.threadOpenGeneration
+    const connection = this.reconnectGeneration
+    const page = await this.previewThread(thread)
+    if (
+      this.disposed || this.state.threadId !== thread.id
+      || selection !== this.threadOpenGeneration || connection !== this.reconnectGeneration
+      || !page.activities.length
+    ) return
+    const live = new Map(this.state.activities.map(item => [item.id, item]))
+    const activities = page.activities.map(item => {
+      const current = live.get(item.id)
+      live.delete(item.id)
+      return current ?? item
+    })
+    activities.push(...live.values())
+    if (page.olderCursor) this.activeOlderCursor = page.olderCursor
+    this.activeThreadResumed = true
+    this.set({ activities, hasEarlierActivities: Boolean(this.activeOlderCursor) })
+  }
+
   private async reconcileAfterReconnect(harness: ClientSessionSnapshot['harness']): Promise<void> {
     const generation = ++this.reconnectGeneration
     const threadId = this.state.threadId
@@ -1221,13 +1248,18 @@ export class SessionService implements ClientSessionService {
       if (this.state.turn.tag !== 'idle') this.setTurn(initialTurn)
       return
     }
-    if (harness.codex.activeThreadIds.includes(threadId)) {
-      this.setTurn({ tag: 'running' })
-      return
-    }
-
-    this.setTurn(initialTurn)
     try {
+      if (harness.codex.activeThreadIds.includes(threadId)) {
+        this.setTurn({ tag: 'running' })
+        if (!this.state.activities.some(item => item.kind === 'user')) {
+          const thread = this.state.threads.find(entry => entry.id === threadId)
+            ?? this.resources.threadCache.get(threadId)?.summary
+          if (thread) await this.restoreRunningHistory(thread)
+        }
+        return
+      }
+
+      this.setTurn(initialTurn)
       const view = await this.host.command('thread.open', {
         ...this.state.session,
         threadId,

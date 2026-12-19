@@ -27,6 +27,8 @@ async function check() {
       import {SessionService} from './program/plugins/session.client';
       import {SteerQueue,SteerSurface} from './program/plugins/steer.client';
       import {ActivityTimeline} from './program/plugins/ui/activity';
+      import {Composer} from './program/plugins/ui/composer';
+      import {TurnProgressView} from './program/plugins/turn-progress.client';
       const events=new Set();let remote=[],serial=0;
       const emit=(method,params)=>{for(const listener of events)listener({type:'codex.notification',payload:{method,params}})};
       const summary={id:'thread-a',title:'Test',preview:'',cwd:'/tmp',createdAt:1,updatedAt:1};
@@ -63,6 +65,46 @@ async function check() {
         <div className="test-transcript"><ActivityTimeline items={state.activities} active={state.turn.tag==='running'} markdown={false}/></div>
         <SteerSurface surface={{id:'queue',kind:'steer'}} session={session} queue={queue}/>
       </>}
+      window.measureControls=(workspace,width,expanded,queued,progress,busy=false)=>{
+        document.documentElement.dataset.altoMotion='subtle';
+        const transcript=<div className="conversation-stage shell-conversation">
+          <div className="conversation-feed"/><button className="conversation-jump-latest is-visible">Jump</button>
+        </div>;
+        const pill=progress && <TurnProgressView session={session}
+          reviewAction={()=><button className="file-change-review alto-icon-button" aria-label="Review files"/>}
+          accessory={busy?{label:'Subagents',content:<button style={{width:90}}>Subagents</button>}:undefined}
+          progress={{visible:true,phase:'active',completedSteps:1,steps:[{step:'Check controls',status:'completed'}],
+            filesChanged:2,additions:busy?2801:76,deletions:busy?1000:5,files:[{path:'demo.ts',additions:4,deletions:2}]}}/>;
+        const pending=queued && <SteerSurface surface={{id:'queue',kind:'steer'}} session={session} queue={queue}/>;
+        const composer=<Composer value="" images={[]} attachments={[]} skills={[]} models={[]} permissionMode="full"
+          workspaceLabel="Project" workspaceOptions={[]} capabilities={['files']} placeholder="Message"
+          focusHeight={156} maxHeight={180} autoFocus autoExpand={expanded} activeTurn/>;
+        // The fallback shell mounts its queue before progress, opposite to the workspace addons.
+        flushSync(()=>root.render(<div className="shell-kernel" style={{width,height:680}}>
+          {workspace ? <div className="workspace-layout-root"><section className="workspace-chat-pane is-focused">
+            <div className="workspace-pane-conversation">{transcript}</div>{pill}{pending}
+            <div className="workspace-pane-composer">{composer}</div>
+          </section></div> : <main className="shell-box shell-direction-column">
+            {transcript}{width>860 && <aside className="scrollback-minimap"/>}{pending}{pill}{composer}
+          </main>}
+        </div>));
+        for(const animation of document.getAnimations()) {
+          if(animation.effect.getTiming().iterations!==Infinity) animation.finish();
+        }
+        const box=selector=>document.querySelector(selector)?.getBoundingClientRect().toJSON();
+        const jump=document.querySelector('.conversation-jump-latest'),rect=jump.getBoundingClientRect();
+        const clickable=[rect.top+2,rect.top+rect.height/2,rect.bottom-2].every(y=>
+          jump.contains(document.elementFromPoint(rect.left+rect.width/2,y)));
+        const row=document.querySelector('.turn-progress-pill');
+        const metricsFit=!row || (row.scrollWidth<=row.clientWidth+1 &&
+          [...row.querySelectorAll('.turn-progress-files-trigger, .turn-progress-additions, .turn-progress-deletions')]
+            .every(metric=>metric.scrollWidth<=metric.clientWidth+1 &&
+              [...metric.querySelectorAll('.turn-progress-rolling')].every(digit=>digit.clientWidth>0 && digit.scrollWidth<=digit.clientWidth+1)));
+        return {workspace,width,expanded,queued,progress,clickable,pane:box('.shell-kernel'),editing:!!document.querySelector('.composer.is-editing'),
+          large:!!document.querySelector('.composer.is-expanded'),composer:box('.composer'),jump:box('.conversation-jump-latest'),
+          queue:box('.steer-queue'),pill:box('.turn-progress-pill'),popup:box('.turn-progress-file-details'),metricsFit};
+      };
+      window.restoreChat=()=>{delete document.documentElement.dataset.altoMotion;flushSync(()=>root.render(<Chat/>))};
       window.ready=(async()=>{await session.openThread(summary);
         emit('turn/started',{threadId:'thread-a',turn:{id:'initial'}});
         flushSync(()=>root.render(<Chat/>));
@@ -78,10 +120,14 @@ async function check() {
     loader: { '.css': 'text' }, define: { 'process.env.NODE_ENV': '"production"' },
   })
   const css = (await Promise.all([
-    'src/client/styles.css', 'program/plugins/ui/appearance-tokens.css', 'program/plugins/ui/controls.css', 'program/plugins/ui/surfaces.css', 'program/plugins/ui/default.css', 'program/plugins/theme.css', 'program/plugins/steer.css',
+    'src/client/styles.css', 'program/plugins/ui/default.css', 'program/plugins/theme.css',
+    'program/plugins/ui/appearance-tokens.css', 'program/plugins/ui/controls.css', 'program/plugins/ui/surfaces.css',
+    'program/plugins/ui/geometry.css', 'program/plugins/ui/focus.css', 'program/plugins/ui/glass.css',
+    'program/plugins/interface-motion.css', 'program/plugins/workspace-layout.css', 'program/plugins/workspace-appearance.css',
+    'program/plugins/steer.css', 'program/plugins/turn-progress.css', 'program/plugins/scrollback.css',
   ].map(file => fs.readFile(file, 'utf8')))).join('\n').replace(/@import[^;]+;/g, '')
   const server = http.createServer((_request, response) => {
-    response.end('<!doctype html><html data-alto-theme="light"><style>' + css + '</style><body style="margin:0"><main id="root" style="padding:16px;min-width:0"></main></body></html>')
+    response.end('<!doctype html><html data-alto-theme="light"><style>' + css + '</style><body style="margin:0"><div id="root" style="padding:16px;min-width:0"></div></body></html>')
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const window = new BrowserWindow({ show: false, width: 1000, height: 760, webPreferences: {
@@ -107,6 +153,34 @@ async function check() {
     assert.equal(await run("document.querySelector('.steer-message').textContent"),'Queued follow-up')
     assert.equal(await run("!!document.querySelector('[aria-label=\"Edit queued message\"]')"),true,'Regular queued messages retain their edit action')
     assert.equal(await run("document.querySelectorAll('.activity-user').length"), 0)
+    for (const workspace of [true, false]) for (const width of [900, 360]) {
+      for (const queued of [false, true]) for (const progress of [true, false]) {
+        const geometry = await run(`[false,true].map(expanded=>measureControls(${workspace},${width},expanded,${queued},${progress}))`)
+        assert.ok(geometry[1].composer.height > geometry[0].composer.height, 'Focus expansion grows the composer in flow')
+        for (const layout of geometry) {
+          const context = JSON.stringify(layout)
+          assert.ok(layout.editing && layout.large === layout.expanded, context)
+          assert.equal(Boolean(layout.queue), queued, context)
+          assert.equal(Boolean(layout.pill), progress, context)
+          assert.ok(layout.clickable, 'Jump to latest remains reachable ' + context)
+          assert.ok(layout.metricsFit, 'All progress digits remain visible ' + context)
+          if (progress) assert.ok(layout.popup.left >= layout.pane.left && layout.popup.right <= layout.pane.right, 'File details fit the pane ' + context)
+          const controls = [layout.jump, ...(workspace ? [layout.pill, layout.queue] : [layout.queue, layout.pill]), layout.composer].filter(Boolean)
+          for (let index = 1; index < controls.length; index++) {
+            assert.ok(controls[index - 1].bottom <= controls[index].top, 'Controls do not overlap ' + context)
+          }
+        }
+        for (const name of ['queue', 'pill']) if (geometry[0][name]) {
+          const gaps = geometry.map(layout => layout.composer.top - layout[name].bottom)
+          assert.ok(Math.abs(gaps[0] - gaps[1]) < 1, name + ' follows the composer once ' + JSON.stringify(gaps))
+        }
+      }
+    }
+    for (const width of [320,360,388,480]) {
+      const layout=await run(`measureControls(true,${width},false,false,true,true)`)
+      assert.ok(layout.metricsFit, 'File and line totals fit alongside Review and Subagents at width ' + width)
+    }
+    await run('restoreChat()')
     await run('autoStart()')
     await until("document.querySelectorAll('.steer-row').length===0 && document.querySelectorAll('.activity-user').length===1")
     assert.equal(await run('starts'), 0, 'App Server can start the message without the queue UI doing so')

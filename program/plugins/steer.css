@@ -19,12 +19,6 @@
 
 .steer-queue::-webkit-scrollbar { display: none; }
 
-/* The composer grows upward without changing its layout height. Lift the queue by
-   the same amount so every row remains visible when focused expansion is enabled. */
-.steer-queue:has(~ .composer-wrap .composer.is-expanded) {
-  transform: translateY(-34px);
-}
-
 .steer-row {
   position: relative;
   min-height: 38px;

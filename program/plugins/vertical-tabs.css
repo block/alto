@@ -23,6 +23,7 @@
 }
 
 .vertical-tab-rail.is-collapsed { width: var(--vertical-tab-collapsed-width); }
+html[data-alto-motion='off'] .vertical-tab-rail { transition: none; }
 .vertical-tab-rail.is-resizing { transition: none; user-select: none; }
 
 /* Hidden, the rail closes to nothing and the content sheet reaches the window edge. */
@@ -293,6 +294,7 @@ html[data-desktop-platform='darwin'] .vertical-tab-rail.is-collapsed .vertical-t
   inset-block: 0;
   inset-inline-end: -3px;
   inline-size: 6px;
+  touch-action: none;
   cursor: col-resize;
   -webkit-app-region: no-drag;
 }

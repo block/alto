@@ -287,7 +287,8 @@ html[data-desktop-platform="darwin"] .workspace-tabbar {
   cursor: pointer;
 }
 
-.workspace-project-picker > button:hover { background: var(--ui-hover); }
+.workspace-project-picker > button:is(:hover, :focus-visible) { background: var(--ui-hover); }
+.workspace-project-picker > button:focus-visible { outline-offset: calc(-1 * var(--space-1)); }
 .workspace-project-picker strong,
 .workspace-project-picker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-project-picker strong { color: var(--ui-text-strong); font-size: var(--ui-size); font-weight: var(--ui-weight); }
@@ -414,7 +415,10 @@ html[data-alto-theme='dark'] .workspace-layout-root {
 
 .workspace-split-divider {
   position: relative;
-  z-index: 8;
+  /* Keep the whole grab area above adjacent pane headers. */
+  z-index: 17;
+  touch-action: none;
+  -webkit-app-region: no-drag;
   flex: 0 0 1px;
   padding: 0;
   border: 0;
@@ -428,6 +432,7 @@ html[data-alto-theme='dark'] .workspace-layout-root {
 .workspace-split-divider:hover,
 .workspace-split-divider:focus-visible { background: color-mix(in srgb, var(--accent) 46%, var(--border)); }
 .is-resizing-workspace-pane { cursor: col-resize; user-select: none; }
+.is-resizing-workspace-rows { cursor: row-resize; }
 
 .workspace-chat-pane {
   position: relative;
@@ -641,7 +646,7 @@ html[data-alto-theme='dark'] .workspace-layout-root {
   z-index: 40;
   top: calc(100% + 5px);
   left: 0;
-  width: min(330px, calc(100vw - 42px));
+  width: min(330px, calc(100cqw - 2 * var(--space-3)));
   max-height: min(440px, calc(100vh - 110px));
   padding: var(--ui-panel-inset);
   overflow-y: auto;
@@ -668,7 +673,8 @@ html[data-alto-theme='dark'] .workspace-layout-root {
   cursor: pointer;
 }
 
-.workspace-thread-picker button:hover { background: var(--ui-hover); }
+.workspace-thread-picker button:is(:hover, :focus-visible) { background: var(--ui-hover); }
+.workspace-thread-picker button:focus-visible { outline-offset: calc(-1 * var(--space-1)); }
 .workspace-thread-new { font-size: var(--ui-size); }
 .workspace-thread-new svg { color: var(--ui-action); }
 .workspace-thread-picker-divider { height: 1px; margin: var(--space-1) var(--space-2); background: var(--ui-divider); }
@@ -871,10 +877,6 @@ html[data-alto-theme='dark'] .workspace-pane-composer .composer.is-editing {
     0 5px 14px -10px var(--workspace-composer-shadow-color);
 }
 
-.workspace-chat-pane > .steer-queue:has(~ .workspace-pane-composer .composer.is-expanded) {
-  transform: translateY(-52px);
-}
-
 .workspace-chat-pane:not(.is-focused) .workspace-pane-composer .composer-wrap {
   opacity: 0;
 }
@@ -891,9 +893,7 @@ html[data-composer-unfocused='dim'] .workspace-chat-pane:not(.is-focused) .works
 html[data-composer-unfocused='dim'] .workspace-chat-pane:not(.is-focused) .workspace-pane-composer:focus-within .composer-wrap {
   opacity: 1;
 }
-.workspace-chat-pane .turn-progress-surface:has(~ .workspace-pane-composer .composer.is-expanded) .turn-progress-control {
-  transform: translate(-50%, -52px);
-}
+
 @media (max-width: 760px) {
   .workspace-chat-pane:not(.workspace-typed-pane) > .workspace-pane-header { padding-left: calc(var(--space-2) * 2); }
   .workspace-typed-pane-title span { display: none; }

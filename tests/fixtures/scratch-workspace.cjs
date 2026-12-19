@@ -60,6 +60,7 @@ async function check() {
         const state=session.snapshot();return {workspace:state.session.workspace,threadId:state.threadId,projectId:state.activeProjectId};
       })});
       window.newTab=()=>flushSync(()=>document.querySelector('.workspace-tab-add').click());
+      window.key=key=>flushSync(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})));
       window.projectTab=()=>{
         flushSync(()=>document.querySelector('.workspace-tab-add').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true})));
         flushSync(()=>[...document.querySelectorAll('.workspace-project-picker button')].find(button=>button.querySelector('strong').textContent==='Alto').click());
@@ -102,6 +103,12 @@ async function check() {
     assert.equal(added.sessions.at(-1).workspace, scratch)
     assert.equal(added.sessions.at(-1).projectId, undefined)
 
+    await run("document.querySelector('.workspace-tab-add').focus();key('ArrowDown')")
+    assert.equal(await run("document.activeElement.querySelector('strong')?.textContent"), 'No workspace')
+    await run("key('ArrowDown')")
+    assert.equal(await run("document.activeElement.querySelector('strong')?.textContent"), 'Alto')
+    await run("key('Escape')")
+    assert.ok(await run("document.activeElement.matches('.workspace-tab-add') && !document.querySelector('.workspace-project-picker')"))
     await run('projectTab()')
     const selected = await waitFor(state => state.saved.views.length === 5 && state.sessions.length === 5)
     assert.equal(selected.saved.views.at(-1).root.workspace, '/app/alto')

@@ -1013,6 +1013,82 @@ describe('session transport projection', () => {
     }
   })
 
+  it('recovers a running chat after a dropped open without losing output or restarting its turn', async () => {
+    const host = new ControllableHost()
+    let finishPage!: (page: Pick<ThreadView, 'messages' | 'olderCursor'>) => void
+    host.command.mockImplementation((type: string) => {
+      if (type === 'thread.open') return Promise.reject(new Error('the harness disconnected'))
+      if (type === 'thread.page') return new Promise(resolve => { finishPage = resolve })
+      if (type === 'thread.list') return Promise.resolve([summary()])
+      return Promise.resolve([])
+    })
+    const session = new SessionService(host)
+    try {
+      await session.openThread(summary())
+      const active = harness(['thread-a'], 'ready')
+      active.codex.threadStates = { 'thread-a': { status: { type: 'active' } } }
+      host.reconnect(active)
+      expect(session.snapshot().turn.tag).toBe('running')
+      expect(host.command).toHaveBeenCalledWith('thread.page', expect.objectContaining({ threadId: 'thread-a' }))
+      host.emit({ type: 'codex.notification', payload: {
+        method: 'item/agentMessage/delta', params: { threadId: 'thread-a', itemId: 'answer', delta: 'New output' },
+      } })
+      finishPage({ messages: [
+        { id: 'prompt', role: 'user', text: 'Before disconnect' },
+        { id: 'answer', role: 'agent', text: 'New' },
+      ], olderCursor: 'earlier' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(session.snapshot().activities.map(item => item.content)).toEqual(['Before disconnect', 'New output'])
+      expect(session.snapshot()).toMatchObject({ turn: { tag: 'running' }, hasEarlierActivities: true })
+      expect(host.command.mock.calls.filter(([type]) => type === 'thread.open')).toHaveLength(1)
+    } finally { session.dispose() }
+  })
+
+  it('keeps a turn completed while a remounted active chat is recovering its history', async () => {
+    const active = harness(['thread-a'], 'ready')
+    active.codex.threadStates = { 'thread-a': { status: { type: 'active' } } }
+    const host = new ControllableHost(active)
+    let finishPage!: (page: Pick<ThreadView, 'messages'>) => void
+    host.command.mockImplementation((type: string) => type === 'thread.page'
+      ? new Promise(resolve => { finishPage = resolve })
+      : Promise.resolve([]))
+    const session = new SessionService(host)
+    try {
+      const opening = session.openThread(summary())
+      host.emit({ type: 'codex.notification', payload: {
+        method: 'turn/completed', params: { threadId: 'thread-a', turn: { id: 'turn-1', status: 'completed', items: [
+          { type: 'userMessage', id: 'prompt', content: [{ type: 'text', text: 'Original request' }] },
+        ] } },
+      } })
+      finishPage({ messages: [{ id: 'thread-a:turn-1:prompt', role: 'user', text: 'Original request' }] })
+      await opening
+      expect(session.snapshot().turn.tag).toBe('idle')
+      expect(session.snapshot().activities.map(item => item.content)).toEqual(['Original request'])
+    } finally { session.dispose() }
+  })
+
+  it('reads an already active chat without resuming it and ignores late history after navigation', async () => {
+    const active = harness(['thread-a'], 'ready')
+    active.codex.threadStates = { 'thread-a': { status: { type: 'active' } } }
+    const host = new ControllableHost(active)
+    let finishPage!: (page: Pick<ThreadView, 'messages'>) => void
+    host.command.mockImplementation((type: string, payload: { threadId?: string }) => {
+      if (type === 'thread.page') return new Promise(resolve => { finishPage = resolve })
+      if (type === 'thread.open') return Promise.resolve(view([{ id: 'another', role: 'user', text: 'Other chat' }], payload.threadId))
+      return Promise.resolve([])
+    })
+    const session = new SessionService(host)
+    try {
+      const opening = session.openThread(summary())
+      expect(host.command).not.toHaveBeenCalledWith('thread.open', expect.anything())
+      await session.openThread(summary('thread-b'))
+      finishPage({ messages: [{ id: 'prompt', role: 'user', text: 'First chat' }] })
+      await opening
+      expect(session.snapshot().threadId).toBe('thread-b')
+      expect(session.snapshot().activities.map(item => item.content)).toEqual(['Other chat'])
+    } finally { session.dispose() }
+  })
+
   it('reloads an inactive selected thread after reconnecting', async () => {
     const host = new ControllableHost()
     let current = view([{ id: 'prompt-a', role: 'user', text: 'Before disconnect' }])

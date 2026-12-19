@@ -24,7 +24,7 @@ async function check() {
       const state={connected:true,session:{workspace:'/repo',permissionMode:'full'},projects:[],threads:[],skills:[],turn:{tag:'idle'},activities:[],history:{tag:'ready',entries:[]},harness:{codex:{status:'ready',models:[]},ui:{surfaces:[],contributions:[],regions:[]}}};
       const host={subscribe:()=>()=>{},snapshot:()=>({connectionEpoch:1}),call:async(method,payload)=>{
         if(method.endsWith('.read'))return structuredClone(saved);
-        if(method.endsWith('.write')){saved=parseWorkspaceLayout(payload);return null;}
+        if(method.endsWith('.write')){saved=parseWorkspaceLayout(payload);metrics.layoutWrites++;return null;}
       }};
       let Surface,registry,vertical,root;
       const listeners=new Set();let status={revision:0,running:[],finished:[]};
@@ -39,7 +39,7 @@ async function check() {
         clientSessionRouter:{setActive:()=>{},clearActive:()=>{}},clientSessionFactory:{create:()=>{throw new Error('Unexpected chat creation')}}};
       const cleanups=[];const owner=()=>({...ctx,clientWorkspaceLayout:registry,effect:fn=>{const cleanup=fn();cleanups.push(cleanup);return cleanup}});
       layoutPlugin(owner());
-      let metrics;window.reset=()=>{metrics={paneRenders:0,tabCommits:0,groupCommits:0,renderMs:0}};window.reset();
+      let metrics;window.reset=()=>{metrics={paneRenders:0,tabCommits:0,groupCommits:0,renderMs:0,layoutWrites:0}};window.reset();
       const register=registry.registerTabAddon.bind(registry);
       registry.registerTabAddon=(owner,addon)=>{
         const Tab=addon.renderer,Group=addon.groupRenderer;
@@ -52,6 +52,17 @@ async function check() {
       registry.registerPaneKind(owner(),{id:'test',label:'Test chat',renderer:Pane});
       root=createRoot(document.getElementById('root'));flushSync(()=>root.render(<Surface surface={{id:'workspace-layout',kind:'workspace-layout'}}/>));
       window.originalDraft=document.getElementById('draft-pane-99');originalDraft.value='Keep this message';originalDraft.focus();
+      window.split=direction=>flushSync(()=>registry.splitFocused(direction,'test'));
+      window.divider=()=>[...document.querySelectorAll('.workspace-view:not([hidden]) .workspace-split-divider')].at(-1);
+      window.dividerState=()=>{
+        const handle=divider();
+        const bounds=handle.getBoundingClientRect(),horizontal=handle.getAttribute('aria-orientation')==='vertical';
+        const extent=horizontal?'width':'height';
+        return {x:Math.round(bounds.left+bounds.width/2),y:Math.round(bounds.top+bounds.height/2),
+          size:handle.previousElementSibling.getBoundingClientRect()[extent],extent:handle.parentElement.getBoundingClientRect()[extent],
+          value:Number(handle.getAttribute('aria-valuenow')),dragging:document.documentElement.classList.contains('is-resizing-workspace-pane'),
+          cursor:getComputedStyle(document.documentElement).cursor,...metrics};
+      };
       window.probe=(kind,iterations)=>{
         window.reset();const started=performance.now();
         for(let index=0;index<iterations;index++){
@@ -71,7 +82,7 @@ async function check() {
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
     loader: { '.css': 'text' }, define: { 'process.env.NODE_ENV': '"production"' },
   })
-  const css = (await Promise.all(['src/client/styles.css', 'program/plugins/ui/default.css', 'program/plugins/theme.css', 'program/plugins/thread-status.css'].map(file => fs.readFile(file, 'utf8')))).join('\n').replace(/@import[^;]+;/g, '')
+  const css = (await Promise.all(['src/client/styles.css', 'program/plugins/ui/default.css', 'program/plugins/theme.css', 'program/plugins/thread-status.css', 'program/plugins/interface-motion.css'].map(file => fs.readFile(file, 'utf8')))).join('\n').replace(/@import[^;]+;/g, '')
   const server = http.createServer((_request, response) => response.end('<!doctype html><style>' + css + '\n#root{height:100vh}textarea{width:100%}</style><div id="root"></div>'))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const window = new BrowserWindow({ show: false, width: 1200, height: 760, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, backgroundThrottling: false } })
@@ -102,9 +113,56 @@ async function check() {
       assert.ok(observations.select.paneRenders <= 60, 'Switching tabs updates only the two views whose visibility changes')
     }
     console.log('Workspace rendering observations ' + JSON.stringify(observations))
-    assert.deepEqual(await run('teardown()'), { listeners: 0, disposals: 100 })
+    // Drag both axes, including a nested split in a narrow window. Use real
+    // mouse events so previewing outside the hit area needs pointer capture.
+    window.webContents.debugger.attach('1.3')
+    await run("document.documentElement.dataset.altoMotion='subtle'")
+    for (const direction of ['horizontal', 'vertical']) {
+      const horizontal = direction === 'horizontal'
+      if (!horizontal) window.setContentSize(580, 720)
+      await run(`split('${direction}')`)
+      await settle()
+      const start = await run('reset();dividerState()')
+      const mouse = (type, delta, point = start, clickCount = 1) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount,
+        x: point.x + (horizontal ? delta + 3 : 0), y: point.y + (horizontal ? 0 : delta + 3),
+      })
+      await mouse('mousePressed', 0)
+      for (const delta of [12, 44, 80]) {
+        await mouse('mouseMoved', delta)
+        await settle()
+        const preview = await run('dividerState()')
+        assert.ok(Math.abs(preview.size - start.size - delta) < 1, 'The divider preserves its grab offset')
+        assert.equal(preview.value, Math.round(100 * (0.5 + delta / start.extent)))
+        assert.equal(preview.cursor, horizontal ? 'col-resize' : 'row-resize')
+        assert.deepEqual([preview.layoutWrites, preview.tabCommits, preview.paneRenders], [0, 0, 0])
+      }
+      await mouse('mouseReleased', 92)
+      await settle()
+      const end = await run('dividerState()')
+      assert.deepEqual([end.dragging, end.layoutWrites], [false, 1])
+      assert.ok(Math.abs(end.size - start.size - 92) < 1, 'The release position wins even between frames')
+      await mouse('mousePressed', 0, end)
+      await mouse('mouseMoved', -40, end)
+      await settle()
+      await run(horizontal ? 'window.dispatchEvent(new Event("blur"))' : 'divider().dispatchEvent(new PointerEvent("pointercancel",{pointerId:1}))')
+      await mouse('mouseReleased', -40, end)
+      await settle()
+      const cancelled = await run('dividerState()')
+      assert.deepEqual([cancelled.dragging, cancelled.layoutWrites, cancelled.size, cancelled.value], [false, 1, end.size, end.value])
+      await mouse('mousePressed', 0, cancelled, 2)
+      await mouse('mouseReleased', 0, cancelled, 2)
+      await settle()
+      assert.equal((await run('dividerState()')).value, 50, 'Double-click resets the split')
+      await run(`divider().dispatchEvent(new KeyboardEvent("keydown",{key:"${horizontal ? 'ArrowRight' : 'ArrowDown'}",bubbles:true}))`)
+      await settle()
+      assert.equal((await run('dividerState()')).value, 54, 'Keyboard resize remains available after a cancelled drag')
+    }
+    const { mounts } = await run('inspect()')
+    assert.deepEqual(await run('teardown()'), { listeners: 0, disposals: mounts })
     console.log('Workspace rendering browser checks passed')
   } finally {
+    if (window.webContents.debugger.isAttached()) window.webContents.debugger.detach()
     window.destroy()
     await new Promise(resolve => server.close(resolve))
   }

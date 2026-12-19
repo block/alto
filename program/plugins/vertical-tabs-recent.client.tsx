@@ -1,8 +1,9 @@
 import { ChevronDown, CornerUpLeft, MessageSquare, PanelsTopLeft } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { BrowserPlugin } from '../../src/client/plugin-api.js'
 import { OptionalThreadStatusService, aggregateThreadWorkStatus } from './thread-status-api.js'
 import { uiStyles } from './ui/appearance.js'
+import { navigateButtonMenu } from './ui/menu-navigation.js'
 import { ThreadStatusIndicator } from './ui/thread-status.js'
 import type {} from './vertical-tabs-api.js'
 import type { TabSwitcherSnapshot } from './workspace-tab-switcher.js'
@@ -34,6 +35,10 @@ const verticalTabsRecent: BrowserPlugin = (ctx) => {
       recent.commit(id)
     }
     useEffect(() => () => window.clearTimeout(timer.current), [])
+    useLayoutEffect(() => {
+      // Hover previews leave the composer and its selection alone.
+      if (mode === 'pinned') nav.current?.querySelector<HTMLButtonElement>('.rail-recents-panel button')?.focus({ preventScroll: true })
+    }, [mode])
     useEffect(() => {
       if (!open) return
       // Native views otherwise paint over the menu. Leave chat-only tabs
@@ -43,7 +48,7 @@ const verticalTabsRecent: BrowserPlugin = (ctx) => {
         if (!nav.current?.contains(event.target as Node)) close()
       }
       const escape = (event: KeyboardEvent) => {
-        if (event.key !== 'Escape') return
+        if (event.key !== 'Escape' || event.isComposing) return
         event.preventDefault()
         event.stopPropagation()
         if (nav.current?.contains(document.activeElement)) toggle.current?.focus()
@@ -80,7 +85,13 @@ const verticalTabsRecent: BrowserPlugin = (ctx) => {
           <span className="rail-recents-title">{previous.title}</span>
         </button>
         <button type="button" className={uiStyles.button + ' rail-recents-toggle'} ref={toggle}
-          aria-label="Recent tabs" aria-expanded={open} aria-controls={ID}
+          aria-label="Recent tabs" aria-haspopup="menu" aria-expanded={open} aria-controls={ID}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowDown') return
+            event.preventDefault()
+            window.clearTimeout(timer.current)
+            setMode('pinned')
+          }}
           onClick={() => {
             window.clearTimeout(timer.current)
             setMode(mode === 'pinned' ? 'closed' : 'pinned')
@@ -89,13 +100,14 @@ const verticalTabsRecent: BrowserPlugin = (ctx) => {
         </button>
       </div>
       <div id={ID} className="rail-recents-flyout" data-native-overlay={ID} hidden={!open}>
-        <div className={uiStyles.panel + ' rail-recents-panel'}>
+        <div className={uiStyles.panel + ' rail-recents-panel'} role="menu" aria-label="Recent tabs"
+          onKeyDown={event => navigateButtonMenu(event, toggle.current, close)}>
           <div className="rail-recents-label">Recent tabs</div>
           {choices.map(tab => {
             const panes = tab.paneKinds ?? []
             const Icon = panes.length > 1 ? PanelsTopLeft : panes[0] === 'chat' ? MessageSquare
               : kinds.find(kind => kind.id === panes[0])?.icon ?? PanelsTopLeft
-            return <button key={tab.id} type="button" title={tab.title} className={uiStyles.row}
+            return <button key={tab.id} type="button" role="menuitem" tabIndex={-1} title={tab.title} className={uiStyles.row}
               onClick={() => select(tab.id)}>
               <span className="rail-recents-icon" aria-hidden="true"><Icon size={14} /></span>
               <span className="rail-recents-title">{tab.title}</span>

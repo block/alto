@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { createPortal } from 'react-dom'
 import { clientStyles, type BrowserPlugin } from '../../src/client/plugin-api.js'
 import type { ClientVerticalTabsService, VerticalTabPreferences } from './vertical-tabs-api.js'
+import { trackResizeDrag } from './ui/resize-drag.js'
 import {
   WORKSPACE_TOOLS_RAIL_ATTRIBUTE,
   type WorkspaceTabAddonRegistration,
@@ -107,7 +108,6 @@ export class VerticalTabsController implements ClientVerticalTabsService {
   private previewValue: number | undefined
   private releaseVelocityValue = 0
   private visibleFractionValue = this.state.hidden ? 0 : 1
-  private persistence = true
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -174,12 +174,6 @@ export class VerticalTabsController implements ClientVerticalTabsService {
     for (const listener of this.previewListeners) listener()
   }
 
-  /** Save once a drag finishes rather than on every pointer move. */
-  holdPersistence(hold: boolean): void {
-    this.persistence = !hold
-    if (!hold) writePreferences(this.state)
-  }
-
   private update(patch: Partial<VerticalTabPreferences>): void {
     const next = { ...this.state, ...patch }
     if (
@@ -189,7 +183,7 @@ export class VerticalTabsController implements ClientVerticalTabsService {
       && next.hidden === this.state.hidden
     ) return
     this.state = next
-    if (this.persistence) writePreferences(next)
+    writePreferences(next)
     for (const listener of this.listeners) listener()
   }
 }
@@ -211,7 +205,7 @@ function VerticalTabRail({ strip, navigation, tools, controller }: WorkspaceTabR
     return () => observer.disconnect()
   }, [])
 
-  // The width changes continuously while dragging, so it is a custom property rather than a class.
+  // Drags preview the width locally and publish it only on release.
   useLayoutEffect(() => {
     rail.current?.style.setProperty('--vertical-tab-rail-width', preferences.width + 'px')
   }, [preferences.width])
@@ -236,6 +230,7 @@ function VerticalTabRail({ strip, navigation, tools, controller }: WorkspaceTabR
     const element = rail.current
     if (!element) return
     const darwin = document.documentElement.dataset.desktopPlatform === 'darwin'
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const titleInset = darwin ? DARWIN_HIDDEN_TITLE_INSET : HIDDEN_TITLE_INSET
     let motion: RailMotion = { progress: controller.snapshot().hidden ? 0 : 1, velocity: 0 }
     let tracking = false
@@ -284,7 +279,9 @@ function VerticalTabRail({ strip, navigation, tools, controller }: WorkspaceTabR
       const dt = lastTime === undefined ? 16 : time - lastTime
       lastTime = time
       if (!tracking) {
-        const next = stepRailSpring(motion, target(), dt)
+        const next = reducedMotion.matches || document.documentElement.dataset.altoMotion === 'off'
+          ? { progress: target(), velocity: 0, settled: true }
+          : stepRailSpring(motion, target(), dt)
         motion = next
         if (next.settled) {
           write()
@@ -353,25 +350,31 @@ function VerticalTabRail({ strip, navigation, tools, controller }: WorkspaceTabR
     }
   }, [])
 
+  const cancelResize = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(() => () => cancelResize.current?.(), [controller, collapsed, hidden, preferences.width])
   const beginResize = (event: PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return
+    const element = rail.current
+    if (!element || event.button !== 0 || cancelResize.current) return
     event.preventDefault()
     const handle = event.currentTarget
-    const left = rail.current?.getBoundingClientRect().left ?? 0
-    handle.setPointerCapture(event.pointerId)
+    const origin = event.clientX
+    cancelResize.current = trackResizeDrag({
+      handle,
+      pointerId: event.pointerId,
+      initial: preferences.width,
+      valueAt: pointer => clampRailWidth(preferences.width + pointer.clientX - origin),
+      preview: width => {
+        element.style.setProperty('--vertical-tab-rail-width', width + 'px')
+        handle.setAttribute('aria-valuenow', String(width))
+      },
+      finish: (width, flushed) => {
+        cancelResize.current = undefined
+        if (flushed) void getComputedStyle(element).width
+        setResizing(false)
+        if (width !== preferences.width) controller.setWidth(width)
+      },
+    })
     setResizing(true)
-    controller.holdPersistence(true)
-    const move = (moveEvent: globalThis.PointerEvent): void => controller.setWidth(moveEvent.clientX - left)
-    const end = (): void => {
-      setResizing(false)
-      controller.holdPersistence(false)
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', end)
-      handle.removeEventListener('pointercancel', end)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', end)
-    handle.addEventListener('pointercancel', end)
   }
   const resizeWithKeys = (event: KeyboardEvent<HTMLDivElement>): void => {
     const step = event.shiftKey ? 48 : 16

@@ -1,3 +1,22 @@
+:root {
+  /* Leave room for the pill, its bottom inset and the hover area above it. */
+  --turn-progress-clearance: calc(var(--control-button) + 2 * var(--space-2) + var(--space-3));
+}
+
+/* The progress surface floats over the preceding pane. The standalone shell
+   can also place a scrollback overlay or a queued message before it. */
+:is(.workspace-pane-conversation, .conversation-stage):has(
+  + .turn-progress-surface,
+  + .scrollback-minimap + .turn-progress-surface
+) {
+  & .conversation-jump-latest { bottom: var(--turn-progress-clearance); }
+  & .conversation-feed { padding-bottom: var(--turn-progress-clearance); }
+}
+
+.steer-queue + .turn-progress-surface {
+  margin-block-start: var(--turn-progress-clearance);
+}
+
 .turn-progress-surface {
   position: relative;
   z-index: 12;
@@ -11,6 +30,9 @@
   position: absolute;
   bottom: 8px;
   left: 50%;
+  /* Center at the natural width. Auto would size from the midpoint to
+     the right edge and could shrink the file count to zero. */
+  width: max-content;
   max-width: calc(100% - 28px);
   pointer-events: auto;
   outline: none;
@@ -94,6 +116,7 @@
   bottom: calc(100% + 10px);
   left: 50%;
   width: min(410px, calc(100vw - 48px));
+  max-width: calc(100cqw - 2 * var(--space-3));
   display: grid;
   gap: 1px;
   padding: var(--ui-panel-inset);
@@ -129,6 +152,34 @@
   border-radius: var(--radius-dense);
   outline: 2px solid transparent;
   outline-offset: 2px;
+}
+
+/* If the whole row cannot fit, shorten the label before clipping a number
+   or crowding the review button. */
+.turn-progress-pill > :not(.turn-progress-files-trigger),
+.turn-progress-files-trigger > .turn-progress-number {
+  flex-shrink: 0;
+}
+
+.turn-progress-file-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container conversation-column (max-width: 420px) {
+  .turn-progress-pill:is([data-accessory], :has(.turn-progress-ring)) {
+    gap: var(--space-1);
+    padding-inline: var(--space-3);
+    font-size: var(--type-supporting);
+  }
+  .turn-progress-pill[data-accessory] .turn-progress-changed { display: none; }
+}
+
+@container conversation-column (max-width: 365px) {
+  /* The ring still shows step details on hover or keyboard focus. */
+  .turn-progress-pill[data-accessory]:has(.turn-progress-files-trigger) .turn-progress-steps {
+    display: none;
+  }
 }
 
 .turn-progress-files-trigger:focus-visible {
@@ -201,10 +252,6 @@
 
 .turn-progress-step-spinner {
   animation: turn-progress-spin 1.2s linear infinite;
-}
-
-.turn-progress-surface:has(+ .composer-wrap .composer.is-expanded) .turn-progress-control {
-  transform: translate(-50%, -66px);
 }
 
 @keyframes turn-progress-spin { to { transform: rotate(360deg); } }

@@ -639,11 +639,15 @@ export function TurnProgressView({
           </div>
         )}
         {accessory?.details}
-        <div ref={pillRef} className={'turn-progress-pill is-' + (showProgress ? progress.phase : 'active')}>
+        <div
+          ref={pillRef}
+          className={'turn-progress-pill is-' + (showProgress ? progress.phase : 'active')}
+          data-accessory={accessory ? '' : undefined}
+        >
           {showProgress && <ProgressMark progress={progress} />}
           {showProgress && progress.phase === 'completed' && <span>Completed</span>}
           {completedStepCount && (
-            <span>
+            <span className="turn-progress-steps">
               <RollingNumber value={completedStepCount} />
               <span>&nbsp;{completedStepCount === 1 ? 'step' : 'steps'}</span>
             </span>
@@ -656,7 +660,10 @@ export function TurnProgressView({
                 aria-label={fileLabel + '. Show changed files'}
               >
                 <RollingNumber value={progress.filesChanged} />
-                <span>&nbsp;{progress.filesChanged === 1 ? 'file' : 'files'} changed</span>
+                <span className="turn-progress-file-label">
+                  &nbsp;{progress.filesChanged === 1 ? 'file' : 'files'}
+                  <span className="turn-progress-changed"> changed</span>
+                </span>
               </span>
               <span className="turn-progress-additions">
                 +<RollingNumber value={progress.additions} />

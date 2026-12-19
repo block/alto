@@ -332,6 +332,44 @@ async function check() {
     state = await run('window.observe()')
     assert.equal(state.triggerText, null)
 
+    // A right-hand split keeps all four pane actions even when it is narrower
+    // than the media query for a compact window. Exercise the shared title bar.
+    const headerStyles = await Promise.all(['workspace-appearance','chat-search','git-support','vertical-tabs-recent']
+      .map(name => fs.readFile('program/plugins/' + name + '.css', 'utf8')))
+    await run(`
+      window.setScenario('codex-repo')
+      const style=document.createElement('style')
+      style.textContent=${JSON.stringify(headerStyles.join('\n'))}
+      document.head.append(style)
+      document.getElementById('root').className='workspace-layout-root workspace-view'
+      document.querySelector('.work-target-branch').textContent='feature/very-long-branch-in-a-narrow-split'
+      document.querySelector('.workspace-pane-actions').insertAdjacentHTML('beforebegin',
+        '<div class="git-pane-control"><button class="git-pane-button git-pane-pr"><svg width="12"></svg><span>#12345</span></button></div>'+
+        '<button class="alto-icon-button chat-search-trigger" aria-label="Find in chat"></button>')
+      document.body.insertAdjacentHTML('beforeend','<nav class="rail-recents"></nav>')
+      window.headerGeometry=(width,withPR)=>{
+        const pane=document.querySelector('.workspace-chat-pane')
+        pane.style.cssText='flex:none;width:'+width+'px'
+        document.querySelector('.git-pane-control').style.display=withPR?'':'none'
+        return [...document.querySelectorAll('.workspace-pane-header button, .rail-recents')]
+          .filter(node=>node.getClientRects().length)
+          .map(node=>{
+            const box=node.getBoundingClientRect()
+            return {name:node.className,left:box.left,right:box.right,width:box.width}
+          }).sort((a,b)=>a.left-b.left)
+      }
+      void 0
+    `)
+    for (const width of [320,345,360,388,420,480]) {
+      for (const withPR of [false,true]) {
+        const buttons = await run(`headerGeometry(${width},${withPR})`)
+        assert.ok(buttons[0].name.includes('workspace-pane-title'))
+        assert.ok(buttons.every((button,index) => button.width >= 24 && button.right <= width
+          && (index === 0 || button.left >= buttons[index-1].right - 0.5)),
+        'Title, context and recent tabs all have separate targets at ' + width + 'px ' + JSON.stringify(buttons))
+      }
+    }
+
     console.log('Working directory browser checks passed')
   } finally {
     win.destroy()

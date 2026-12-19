@@ -39,6 +39,7 @@ async function check() {
       let boundName='Conversation 0';
       registry.registerTabNameSource(owner,{id:'fixture',name:()=>boundName,rename:async(_id,name)=>{boundName=name;for(const listener of nameListeners)listener()},subscribe:listener=>{nameListeners.add(listener);return()=>nameListeners.delete(listener)}});
       window.mounts=0;
+      window.selectTab=index=>flushSync(()=>registry.selectTab(index));
       function Draft({pane}){const current=useSyncExternalStore(session.subscribe,session.snapshot),[draft,setDraft]=useState('Draft '+pane.id);useEffect(()=>{window.mounts++},[]);return <div className="test-pane"><p>{current.activities[0]?.text??'Conversation'}</p><textarea id={'draft-'+pane.id} value={draft} onChange={event=>setDraft(event.target.value)}/></div>}
       const Pane=({pane})=>Number(pane.id.slice(1))<24?<Draft pane={pane}/>:<div>Inactive typed pane</div>;
       registry.registerPaneKind(owner,{id:'test',label:'Test',renderer:Pane});
@@ -61,6 +62,13 @@ async function check() {
     webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, backgroundThrottling: false } })
   const run = code => win.webContents.executeJavaScript(code).catch(error => { throw new Error('Renderer check failed: ' + code.slice(0, 120), { cause: error }) })
   const frames = () => run('frames()')
+  const until = async (condition) => {
+    for (let index = 0; index < 100; index++) {
+      if (await run(condition)) return
+      await frames()
+    }
+    throw new Error('Timed out waiting for ' + condition)
+  }
   const command = (method, params) => win.webContents.debugger.sendCommand(method, params)
   const key = async (key, code, windowsVirtualKeyCode) => {
     await command('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode })
@@ -108,6 +116,43 @@ async function check() {
     await key('ArrowRight', 'ArrowRight', 39); await frames()
     assert.equal(await run('document.querySelector(".vertical-tab-rail-resize").getAttribute("aria-valuenow")'), '248', 'Native keyboard resizing changes the rail width')
     assert.equal(await run('retained()'), true, 'Hover, select, rename, metadata, and resize preserve all 24 pane drafts and mounts')
+    await run('selectTab(199)')
+    await frames()
+    assert.ok(await run(`(()=>{
+      const strip=document.querySelector('.workspace-tabs').getBoundingClientRect()
+      const tab=document.querySelector('[data-workspace-tab=t199]').getBoundingClientRect()
+      return tab.top>=strip.top && tab.bottom<=strip.bottom
+    })()`), 'Switching to a distant tab reveals it in the rail')
+    await run("document.querySelector('.workspace-tab-add').focus()")
+    await key('ArrowDown','ArrowDown',40)
+    await frames()
+    assert.ok(await run(`(()=>{
+      const menu=document.querySelector('.workspace-project-picker').getBoundingClientRect()
+      return menu.top>=0 && menu.bottom<=document.querySelector('.workspace-tab-add').getBoundingClientRect().top
+    })()`), 'The project picker opens above the button at the bottom of a long rail')
+    await key('Escape','Escape',27)
+    await key('ArrowDown','ArrowDown',40)
+    await frames()
+    await run("document.querySelector('.workspace-tabs').scrollTop=0")
+    await frames()
+    assert.ok(await run("!document.querySelector('.workspace-project-picker')"), 'Scrolling the trigger out of sight dismisses the picker')
+    await run("document.querySelector('.workspace-tab-add').focus()")
+    await key('ArrowDown','ArrowDown',40)
+    await frames()
+    assert.ok(await run("document.activeElement.closest('.workspace-project-picker')!==null"))
+    win.setContentSize(550,440)
+    await until("innerWidth === 550 && !document.querySelector('.workspace-project-picker')")
+    win.setContentSize(1200,760)
+    // Native resizes can arrive several frames later. Compact mode hides close buttons.
+    const close = "document.querySelector('[data-workspace-tab=t198] .workspace-tab-close')"
+    await until(`innerWidth === 1200 && ${close}.getClientRects().length > 0`)
+    await run(`${close}.focus()`)
+    assert.ok(await run(`document.activeElement === ${close}`), 'Keyboard input targets the background tab close button')
+    // Include the character event so Chromium activates the native button.
+    await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'})
+    await command('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+    await frames()
+    assert.ok(await run("!document.querySelector('[data-workspace-tab=t198]') && document.querySelector('[data-workspace-tab=t199]').matches('.is-active')"), 'Keyboard close does not activate the tab')
     await run('teardown()')
     console.log('Workspace rename browser checks passed')
   } finally {
