@@ -24,7 +24,7 @@ const setupHint = 'Run `gemini` in a terminal to sign in, then select Gemini aga
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
 
-function fixture(agent: acp.AgentApp, options: Partial<Pick<AcpProcessProviderOptions, 'id' | 'prepareGeminiReasoning' | 'command'>> = {}, authenticateWithGeminiKey = false) {
+function fixture(agent: acp.AgentApp, options: Partial<Pick<AcpProcessProviderOptions, 'id' | 'prepareGeminiReasoning' | 'command' | 'args'>> = {}, authenticateWithGeminiKey = false) {
   const provider = new AcpProcessProvider({
     id: 'gemini', label: 'Gemini', command: 'gemini', setupHint, ...options,
     openConnection: client => {
@@ -50,6 +50,149 @@ function gemini() {
 }
 
 describe('Gemini ACP integration', () => {
+  it('forgets a missing worker without restarting its siblings or resubmitting the prompt', async () => {
+    const sent = vi.fn()
+    let count = 0
+    const agent = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1,
+      agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } }))
+      .onRequest('session/new', () => ({ sessionId: `session-${++count}` }))
+      .onRequest('session/resume', () => ({}))
+      .onRequest('session/prompt', ctx => {
+        sent(ctx.params.sessionId)
+        if (sent.mock.calls.length === 1) throw new acp.RequestError(-32002, 'Session not found: session-1')
+        return { stopReason: 'end_turn' as const }
+      })
+      .onRequest('session/close', () => { throw new acp.RequestError(-32002, 'Session not found') })
+    const { provider, events } = fixture(agent, { command: 'agy', args: ['acp', '--process-per-session'] })
+    const options = { cwd: '/tmp', permissionMode: 'ask' as const }
+    await provider.createSession(options)
+    await provider.createSession(options)
+    await provider.prompt('session-1', [{ type: 'text', text: 'Hello' }])
+    await vi.waitFor(() => expect(events.some(e => e.type === 'turn.failed')).toBe(true))
+    expect(provider.snapshot()).toMatchObject({ status: 'ready', activeSessionIds: ['session-2'] })
+    expect(events.filter(e => e.type === 'turn.failed')).toMatchObject([{ message: expect.stringMatching(/resume/i) }])
+    expect(sent).toHaveBeenCalledExactlyOnceWith('session-1')
+    await provider.loadSession('session-1', { ...options, hasTranscript: true })
+    await provider.prompt('session-1', [{ type: 'text', text: 'Try again' }])
+    await vi.waitFor(() => expect(events.some(e => e.type === 'turn.completed')).toBe(true))
+    await provider.closeSession('session-2')
+    expect(provider.snapshot().activeSessionIds).toEqual(['session-1'])
+    expect(events.filter(e => e.type === 'session.closed')).toHaveLength(2)
+  })
+
+  it('evicts only missing sessions on an Antigravity configuration error', async () => {
+    const model = { id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'neon',
+      options: [{ value: 'neon', name: 'Neon' }] } satisfies acp.SessionConfigOption
+    let missing = false
+    const agent = gemini().onRequest('session/new', () => ({ sessionId: 'worker', configOptions: [model] }))
+      .onRequest('session/set_config_option', () => {
+        if (missing) throw new acp.RequestError(-32002, 'Session not found: worker')
+        throw new acp.RequestError(-32602, 'Invalid model')
+      })
+    const { provider } = fixture(agent, { command: 'agy', args: ['acp', '--process-per-session'] })
+    await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    await expect(provider.configure('worker', 'model', 'neon')).rejects.toThrow('Invalid model')
+    expect(provider.snapshot().activeSessionIds).toEqual(['worker'])
+    missing = true
+    await expect(provider.configure('worker', 'model', 'neon')).rejects.toThrow('Session not found')
+    expect(provider.snapshot().activeSessionIds).toEqual([])
+  })
+
+  it('resumes a saved transcript without replay and still receives the native configuration', async () => {
+    const resumed = vi.fn()
+    const loaded = vi.fn()
+    const model = { id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: 'fixture-neon',
+      options: [{ value: 'fixture-neon', name: 'Gemini 4 Neon' }] } satisfies acp.SessionConfigOption
+    const agent = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } }))
+      .onRequest('session/resume', async ctx => {
+        resumed(ctx.params)
+        await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId,
+          update: { sessionUpdate: 'config_option_update', configOptions: [model] } })
+        return {}
+      })
+      .onRequest('session/load', ctx => { loaded(ctx.params); return {} })
+    const { provider, events } = fixture(agent, { command: 'agy' })
+    const options = { cwd: '/tmp', permissionMode: 'ask' as const, additionalDirectories: ['/tmp/code'],
+      mcpServers: [{ type: 'http' as const, name: 'workspace', url: 'http://localhost:1/tools' }] }
+    const saved = await provider.loadSession('saved', { ...options, hasTranscript: true })
+    expect(resumed).toHaveBeenCalledWith({ sessionId: 'saved', cwd: '/tmp', additionalDirectories: ['/tmp/code'],
+      mcpServers: [{ ...options.mcpServers[0], headers: [] }] })
+    expect(saved.configOptions).toEqual(configOptions({ configOptions: [model] }))
+    expect(events.some(event => event.type === 'session.replay')).toBe(false)
+    await provider.loadSession('discovered', options)
+    expect(loaded).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'discovered' }))
+    expect(events.filter(event => event.type === 'session.replay')).toHaveLength(2)
+  })
+
+  it.each([
+    { code: -32601, loadSession: true, fallback: true },
+    { code: -32601, loadSession: false, fallback: false },
+    { code: -32603, loadSession: true, fallback: false },
+  ])('only falls back for unsupported resume with load advertised ($code, load=$loadSession)', async ({ code, loadSession, fallback }) => {
+    const loaded = vi.fn()
+    const agent = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1,
+      agentCapabilities: { loadSession, sessionCapabilities: { resume: {} } } }))
+      .onRequest('session/resume', () => { throw new acp.RequestError(code, 'Resume failed') })
+      .onRequest('session/load', () => { loaded(); return {} })
+    const { provider, events } = fixture(agent, { command: 'agy' })
+    const opening = provider.loadSession('saved', { cwd: '/tmp', permissionMode: 'ask', hasTranscript: true })
+    if (fallback) await expect(opening).resolves.toMatchObject({ id: 'saved' })
+    else await expect(opening).rejects.toMatchObject({ code })
+    expect(loaded).toHaveBeenCalledTimes(fallback ? 1 : 0)
+    expect(events.some(event => event.type === 'session.replay')).toBe(fallback)
+  })
+
+  it('treats nullable capabilities as absent and never times out a slow replay', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let finish!: () => void
+    const agent = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: null, close: null, list: null } } }))
+      .onRequest('session/load', () => new Promise(resolve => { finish = () => resolve({}) }))
+    const { provider } = fixture(agent, { command: 'agy', args: ['acp', '--process-per-session'] })
+    try {
+      const opening = provider.loadSession('saved', { cwd: '/tmp', permissionMode: 'ask', hasTranscript: true })
+      await vi.advanceTimersByTimeAsync(90_000)
+      finish()
+      await opening
+      expect(provider.snapshot()).toMatchObject({ status: 'ready', capabilities: { sessionList: false } })
+      expect(provider.canReleaseSession('saved')).toBe(false)
+      await provider.closeSession('saved')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('only permits release of an idle, recoverable Antigravity worker', async () => {
+    let finish!: () => void
+    let peer!: acp.AgentContext
+    const agent = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1,
+      agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } }))
+      .onRequest('session/new', ctx => { peer = ctx.client; return { sessionId: 'worker' } })
+      .onRequest('session/prompt', () => new Promise(resolve => { finish = () => resolve({ stopReason: 'end_turn' }) }))
+      .onRequest('session/close', () => ({}))
+    const { provider, events } = fixture(agent, { command: 'agy', args: ['acp', '--process-per-session'] })
+    await provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    expect(provider.canReleaseSession('worker')).toBe(true)
+    const decision = peer.request('session/request_permission', { sessionId: 'worker', toolCall: { toolCallId: 'tool', title: 'Test' },
+      options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }] })
+    await vi.waitFor(() => expect(events.some(event => event.type === 'permission.requested')).toBe(true))
+    expect(provider.canReleaseSession('worker')).toBe(false)
+    const request = events.find(event => event.type === 'permission.requested')!
+    await provider.resolvePermission(request.requestId, 'yes')
+    await decision
+    await provider.prompt('worker', [{ type: 'text', text: 'Test' }])
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    expect(provider.canReleaseSession('worker')).toBe(false)
+    finish()
+    await vi.waitFor(() => expect(provider.canReleaseSession('worker')).toBe(true))
+    const closed = provider.closeSession('worker')
+    expect(provider.canReleaseSession('worker')).toBe(false)
+    await closed
+    expect(provider.canReleaseSession('worker')).toBe(false)
+    const shared = fixture(agent, { command: 'agy', args: ['acp'] }).provider
+    await shared.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+    expect(shared.canReleaseSession('worker')).toBe(false)
+  })
+
   it('registers the native Antigravity provider without starting a session or fabricating a catalog', async () => {
     const profile = parseProgramProfile(readFileSync(new URL('../program/cordis.json', import.meta.url), 'utf8'))
     const entry = entriesOf(profile).find(({ entry }) => entry.id === 'gemini-acp')!.entry

@@ -66,6 +66,8 @@ async function check() {
       window.waiting=flags=>publish({...state,turn:{tag:'running'},harness:{...state.harness,codex:{...state.harness.codex,
         threadStates:{chat:{status:{type:'active',activeFlags:flags}}}}}});
       window.starting=location=>publish({...state,remoteLocation:location,remoteStarting:!!location});
+      window.connecting=label=>publish({...state,remoteStarting:false,turn:{tag:label?'sending':'running'},
+        agentStatus:{state:label?'starting':'running',label:label||'Working'}});
       window.reply=text=>publish({...state,activities:state.activities.map(item=>item.id==='reply:59'?{...item,content:text}:item)});
       window.setVisible=next=>{visible=next;render()};
       window.startStream=content=>{mode='stream';message={...message,content};render()};
@@ -152,6 +154,12 @@ async function check() {
     assert.equal(await run('document.querySelector(".activity-turn-latest [role=status] .activity-working-shimmer").firstChild.textContent'), 'Starting Remote…')
     await run('starting("Cloud")')
     assert.equal(await run('document.querySelector(".activity-turn-latest [role=status] .activity-working-shimmer").firstChild.textContent'), 'Starting Cloud…')
+    await run('waiting([]);connecting("Connecting to Gemini…")')
+    assert.equal(await run('document.querySelector(".activity-turn-latest .activity-turn-label").textContent'), 'Connecting to Gemini…')
+    await run('connecting("Resuming Gemini…")')
+    assert.equal(await run('document.querySelector(".activity-turn-latest .activity-turn-label").textContent'), 'Resuming Gemini…')
+    await run('connecting()')
+    assert.match(await run('document.querySelector(".activity-turn-latest .activity-turn-label").textContent'), /^Working for /)
 
     // The list must stay one Markdown block while its continuation grows.
     // A finished fence within it should not repeat syntax tokenization.

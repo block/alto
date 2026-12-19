@@ -17,10 +17,38 @@ function openedChat(value: unknown): AgentChat | undefined {
 
 const emptyCatalog: AgentChatCatalog = { providers: [], threads: [] }
 const EMPTY_SKILLS: ClientSessionSnapshot['skills'] = []
+const EMPTY_ACTIVITIES: ActivityItem[] = []
 const chatOpenRetryDelays = [100, 200, 400, 800, 1_600, 3_200, 3_200]
 
 interface ChatOpenOperation {
-  cancelRetry?: () => void
+  cancelWait?: () => void
+}
+
+// A reconnect can restore dozens of panes at once. Leave space in the
+// socket's 32-command limit for foreground controls and other plugins.
+const chatOpenQueues = new WeakMap<ClientHostService, { active: number; waiting: Set<() => void> }>()
+
+async function requestChatOpen(host: ClientHostService, id: string, operation: ChatOpenOperation, current: () => boolean) {
+  let queue = chatOpenQueues.get(host)
+  if (!queue) chatOpenQueues.set(host, queue = { active: 0, waiting: new Set() })
+  const { waiting } = queue
+  if (queue.active < 8) queue.active++
+  else {
+    const admitted = await new Promise<boolean>(resolve => {
+      const enter = () => resolve(true)
+      waiting.add(enter)
+      operation.cancelWait = () => { if (waiting.delete(enter)) resolve(false) }
+    })
+    delete operation.cancelWait
+    if (!admitted) return
+  }
+  try {
+    if (current()) return await host.call('agent-chats.open', { id })
+  } finally {
+    const next = waiting.values().next().value
+    if (next) { waiting.delete(next); next() }
+    else queue.active--
+  }
 }
 
 const projectedSummaries = new WeakMap<LocalProject[], WeakMap<ThreadSummary[], ThreadSummary[]>>()
@@ -63,10 +91,27 @@ function isLocalDiscoverableAcpProvider(provider: AgentProviderSnapshot | undefi
     && provider.capabilities.durableSession !== true
 }
 
+function chatStatus(provider: AgentProviderSnapshot | undefined, chat: AgentChat | undefined, turn: AgentChat['turn']): ClientSessionSnapshot['agentStatus'] {
+  if (chat?.remote && chat.remote.state !== 'connected') {
+    return { state: 'waiting', label: chat.remote.state === 'ended' ? 'Remote agent stopped' : 'Reconnecting to remote agent' }
+  }
+  if (chat?.requests.length) {
+    const question = chat.requests.some(request => request.method === 'agent/requestUserInput')
+    return { state: 'waiting', label: question ? 'Waiting for your reply' : 'Waiting for approval' }
+  }
+  if (turn === 'idle') return { state: 'idle', label: provider?.label ?? 'Agent' }
+  if (turn === 'sending' && provider && isLocalDiscoverableAcpProvider(provider)
+    && (!chat || !provider.activeSessionIds?.includes(chat.summary.providerSessionId))) {
+    return { state: 'starting', label: chat ? `Resuming ${provider.label}…` : `Connecting to ${provider.label}…` }
+  }
+  return { state: 'running', label: 'Working' }
+}
+
 export class AgentSessionService implements ClientSessionService {
   private configurationKey = ''
   private draftConfig = new Map<string, string>()
   private discoveredConfig = new Map<string, { baseline: AgentConfigOption[] | undefined; configOptions: AgentConfigOption[] }>()
+  private modelDiscovery: { providerId: string; cwd: string; pending: Promise<void> } | undefined
   private configuration: NonNullable<AgentChat['configOptions']> = []
   private models: NonNullable<ClientSessionSnapshot['models']> = []
   private workspaceNameKey = ''
@@ -88,12 +133,16 @@ export class AgentSessionService implements ClientSessionService {
   private providerSelectionChanged = false
   private permissionMode: PermissionMode | undefined
   private threadId: string | undefined
+  private selectedWorkspace: string | undefined
+  private disconnectedEpoch: number | undefined
   private chat: AgentChat | undefined
   private creating: Promise<string> | undefined
   private sending = false
   private startupPrompt: ActivityItem | undefined
   /** A local prompt shown until the server records it under the same id. */
   private pendingPrompt: ActivityItem | undefined
+  private promptTimer: ReturnType<typeof setTimeout> | undefined
+  private checkDelivery: (() => void) | undefined
   private generation = 0
   private disposed = false
   private pendingRestore: string | undefined
@@ -102,6 +151,7 @@ export class AgentSessionService implements ClientSessionService {
   private configuring: Promise<void> = Promise.resolve()
   private requestedState: string | undefined
   private openingChat: ChatOpenOperation | undefined
+  private openProblem: string | undefined
 
   constructor(
     private readonly native: ClientSessionService,
@@ -165,7 +215,16 @@ export class AgentSessionService implements ClientSessionService {
         this.problem = undefined
       }
     }
-    if (!this.host.snapshot().connected) this.requestedState = undefined
+    // A socket can reopen before its first snapshot. Avoid requesting a chat
+    // from the old catalog or displaying a stale open failure on the new link.
+    if (!this.hostSnapshot.connected) {
+      this.disconnectedEpoch = this.hostSnapshot.connectionEpoch
+      this.requestedState = undefined
+      this.modelDiscovery = undefined
+      this.cancelChatOpen()
+    } else if (this.disconnectedEpoch !== this.hostSnapshot.connectionEpoch) {
+      this.disconnectedEpoch = undefined
+    }
     const provider = catalog.providers.find((candidate) => candidate.id === this.providerId)
     if (catalog.providers !== this.providerSnapshots) {
       this.providerSnapshots = catalog.providers
@@ -193,17 +252,23 @@ export class AgentSessionService implements ClientSessionService {
       threads, history: this.history }
     if (this.providerId === 'codex') this.state = { ...native, ...common }
     else {
-      this.syncChat(catalog, native.connected)
+      const online = native.connected && this.hostSnapshot.connected && this.disconnectedEpoch === undefined
+      this.syncChat(catalog, online)
       const chat = this.chat
       const requests = chat?.requests ?? []
-      const workspace = chat?.summary.cwd ?? native.session.workspace
+      const workspace = chat?.summary.cwd ?? (this.threadId ? this.selectedWorkspace : undefined) ?? native.session.workspace
       this.syncWorkspaceName(provider?.remoteLocation && !this.threadId && !chat ? workspace : undefined)
       const remoteWorkspaceName = chat?.remote?.workspaceName ?? this.workspaceName
       const project = projectForWorkspace(native.projects, workspace)
-      const problem = this.problem ?? chat?.problem
-      const turn = this.sending || this.creating ? 'sending' : chat?.turn ?? 'idle'
-      let activities = chat?.activities ?? []
-      const acceptedPrompt = activities.find((item) => item.kind === 'user')
+      let activities = chat?.activities ?? EMPTY_ACTIVITIES
+      const pending = this.pendingPrompt
+      if (pending && activities.some((item) => item.id === pending.id)) this.clearPendingPrompt()
+      else if (pending) activities = [...activities, pending]
+      const retrying = this.pendingPrompt && (this.sending || this.promptTimer !== undefined)
+      const problem = this.problem ?? this.openProblem ?? (retrying ? undefined : chat?.problem)
+      const turn = chat?.turn === 'running' ? 'running'
+        : this.sending || this.creating || this.promptTimer !== undefined ? 'sending' : chat?.turn ?? 'idle'
+      const acceptedPrompt = this.startupPrompt && activities.find((item) => item.kind === 'user')
       const remoteStarting = Boolean(this.startupPrompt && !acceptedPrompt && !problem && turn !== 'idle')
       if (this.startupPrompt) {
         // Provisioning and journal acknowledgement arrive separately. Keep the
@@ -213,9 +278,6 @@ export class AgentSessionService implements ClientSessionService {
           ? activities.map((item) => item === acceptedPrompt ? { ...item, ...prompt } : item)
           : [prompt, ...activities]
       }
-      const pending = this.pendingPrompt
-      if (pending && activities.some((item) => item.id === pending.id)) this.pendingPrompt = undefined
-      else if (pending && !problem) activities = [...activities, pending]
       this.syncConfiguration(chat, provider, native)
       const config = this.configuration
       const model = config.find((option) => option.category === 'model')
@@ -224,18 +286,17 @@ export class AgentSessionService implements ClientSessionService {
       const canInterruptSteer = !canLiveSteer && provider?.capabilities.interruptSteering === true
       this.state = {
         ...common, ...(provider?.remoteLocation ? { remoteLocation: provider.remoteLocation } : {}), ...(remoteWorkspaceName ? { remoteWorkspaceName } : {}), ...(chat?.remote?.workspace ? { remoteWorkspace: chat.remote.workspace } : {}), threadId: this.threadId, canAcceptDirectInput: true, models: this.models,
-        connected: common.connected && (!chat?.remote || chat.remote.state === 'connected'),
+        connected: online && !(this.openingChat && this.requestedState) && (!chat?.remote || chat.remote.state === 'connected'),
         agentConfig: config, ...(chat?.plan ? { agentPlan: chat.plan } : {}), ...(chat?.usage ? { agentUsage: chat.usage } : {}), ...(chat?.commands ? { agentCommands: chat.commands } : {}),
         canSteer: canLiveSteer || canInterruptSteer,
         ...(canInterruptSteer ? { steerMode: 'interrupt' as const } : canLiveSteer ? { steerMode: 'live' as const } : {}),
         acceptsImages: provider?.capabilities.images === true,
         canLoadModels: !chat && !this.threadId && isLocalDiscoverableAcpProvider(provider),
-        session: { workspace, permissionMode: this.permissionMode ?? chat?.permissionMode ?? native.session.permissionMode, ...(model ? { model: model.currentValue } : {}), ...(effort ? { effort: effort.currentValue } : {}) },
+        session: { workspace, permissionMode: this.permissionMode ?? chat?.permissionMode ?? (this.threadId ? 'ask' : native.session.permissionMode), ...(model ? { model: model.currentValue } : {}), ...(effort ? { effort: effort.currentValue } : {}) },
         remoteStarting,
         activeProjectId: project?.id, projectScope: project ? 'workspace' : 'unscoped',
         turn: { tag: turn },
-        agentStatus: { state: chat?.remote && chat.remote.state !== 'connected' ? 'waiting' : requests.length ? 'waiting' : turn === 'idle' ? 'idle' : 'running',
-          label: chat?.remote && chat.remote.state !== 'connected' ? chat.remote.state === 'ended' ? 'Remote agent stopped' : 'Reconnecting to remote agent' : requests.length ? requests.some((request) => request.method === 'agent/requestUserInput') ? 'Waiting for your reply' : 'Waiting for approval' : turn === 'idle' ? provider?.label ?? 'Agent' : 'Working' },
+        agentStatus: chatStatus(provider, chat, turn),
         activities: problem ? [...activities, { id: `agent-error:${this.threadId ?? 'new'}:${problem}`,
           kind: 'status' as const, title: 'Agent error', content: problem, status: 'failed', timestamp: '' }] : activities,
         hasEarlierActivities: false, loadingEarlierActivities: false,
@@ -243,6 +304,7 @@ export class AgentSessionService implements ClientSessionService {
         ...(native.harness ? { harness: { ...native.harness, pendingRequests: requests } } : {}),
       }
     }
+    this.checkDelivery?.()
     for (const listener of this.listeners) listener()
     const restored = this.pendingRestore && summaries.find((thread) => thread.id === this.pendingRestore)
     if (restored) {
@@ -269,15 +331,23 @@ export class AgentSessionService implements ClientSessionService {
 
   private publishedChat(id: string): AgentChat | undefined {
     const current = this.host.snapshot().snapshot?.extensions[agentChatStateKey(id)]
-    return isRecord(current) && isRecord(current.summary) && current.summary.id === id ? current as unknown as AgentChat : undefined
+    if (!isRecord(current) || !isRecord(current.summary) || current.summary.id !== id) return
+    const chat = current as unknown as AgentChat
+    // A remote replay rebuilds history from an empty list. Keep the last
+    // complete transcript visible until the replacement is available.
+    if (chat.remote?.replaying && this.chat?.summary.id === id && this.chat.activities.length) {
+      return { ...chat, activities: this.chat.activities }
+    }
+    return chat
   }
 
   private syncChat(catalog: AgentChatCatalog, connected: boolean): void {
     const current = this.threadId ? this.publishedChat(this.threadId) : undefined
     if (current) {
       this.chat = current
+      if (this.requestedState === this.threadId) this.openProblem = undefined
       this.requestedState = undefined
-    } else if (this.threadId && connected && this.requestedState !== this.threadId
+    } else if (this.threadId && connected && !this.openingChat && this.requestedState !== this.threadId
       && catalog.threads.some((thread) => thread.id === this.threadId)) {
       const id = this.threadId
       const generation = this.generation
@@ -290,10 +360,12 @@ export class AgentSessionService implements ClientSessionService {
   private cancelChatOpen(): void {
     const operation = this.openingChat
     this.openingChat = undefined
-    operation?.cancelRetry?.()
+    this.openProblem = undefined
+    operation?.cancelWait?.()
   }
 
   private async openChat(id: string, generation: number): Promise<boolean> {
+    if (!this.host.snapshot().connected || this.disconnectedEpoch !== undefined) return false
     this.cancelChatOpen()
     const operation: ChatOpenOperation = {}
     this.openingChat = operation
@@ -303,7 +375,7 @@ export class AgentSessionService implements ClientSessionService {
     try {
       for (let attempt = 0; ; attempt++) {
         try {
-          const value = await this.host.call('agent-chats.open', { id })
+          const value = await requestChatOpen(this.host, id, operation, current)
           if (!current()) return false
           if (!isRecord(value) || !isRecord(value.summary) || value.summary.id !== id
             || typeof value.summary.providerId !== 'string') throw new Error('Agent did not open this chat')
@@ -312,38 +384,39 @@ export class AgentSessionService implements ClientSessionService {
           // separately as extension state. Keep it while reconnecting.
           this.chat = this.publishedChat(id) ?? openedChat(value) ?? this.chat
           this.providerId = opened.summary.providerId
-          this.permissionMode = opened.permissionMode
-          this.problem = undefined
-          this.sync()
+          if (!this.chat) this.permissionMode ??= opened.permissionMode
           return true
         } catch (error) {
           if (!current()) return false
           const message = error instanceof Error ? error.message : String(error)
           const delay = chatOpenRetryDelays[attempt]
-          // Workspace panes may mount before the browser activates its program
-          // revision. Other failures need attention, rather than repeated opens.
-          if (delay !== undefined && /^browser program revision (?:unknown|\d+) is incompatible with server revision \d+$/u.test(message)) {
+          // These gateway rejections happen before the open is dispatched.
+          const retryable = message === 'too many in-flight browser commands'
+            || /^browser program revision (?:unknown|\d+) is incompatible with server revision \d+$/u.test(message)
+          if (delay !== undefined && retryable) {
             const retry = await new Promise<boolean>((resolve) => {
-              const timer = setTimeout(() => { delete operation.cancelRetry; resolve(true) }, delay)
-              operation.cancelRetry = () => { clearTimeout(timer); resolve(false) }
+              const timer = setTimeout(() => { delete operation.cancelWait; resolve(true) }, delay)
+              operation.cancelWait = () => { clearTimeout(timer); resolve(false) }
             })
             if (!retry || !current()) return false
             continue
           }
-          this.problem = message
-          this.sync()
+          this.openProblem = message
           return false
         }
       }
     } finally {
-      if (this.openingChat === operation) this.openingChat = undefined
+      if (this.openingChat === operation) {
+        this.openingChat = undefined
+        this.sync()
+      }
     }
   }
 
   private syncConfiguration(chat: AgentChat | undefined, provider: AgentProviderSnapshot | undefined, native: ClientSessionSnapshot): void {
     // Live chat configuration has its own revision. Check it before filtering
     // native models or cloning defaults on every streamed transcript update.
-    const liveKey = chat ? `${this.threadId}:${chat.configurationRevision ?? 0}` : undefined
+    const liveKey = chat ? `${this.hostSnapshot?.connectionEpoch}:${this.threadId}:${chat.configurationRevision ?? 0}` : undefined
     if (liveKey !== undefined && liveKey === this.configurationKey) return
     const remoteCodex = provider?.agentId === 'codex'
     // Local model routes carry local provider configuration and authentication.
@@ -427,7 +500,7 @@ export class AgentSessionService implements ClientSessionService {
     this.threadId = undefined
     this.chat = undefined
     this.startupPrompt = undefined
-    this.pendingPrompt = undefined
+    this.clearPendingPrompt()
     this.providerId = id
     this.draftConfig.clear()
     if (selection) this.draftConfig.set(selection.configId, selection.value)
@@ -444,12 +517,14 @@ export class AgentSessionService implements ClientSessionService {
     const providerId = this.providerId
     const provider = this.catalog().providers.find((candidate) => candidate.id === providerId)
     if (this.threadId || this.chat || !isLocalDiscoverableAcpProvider(provider)) return
-    const cwd = this.state.session.workspace || this.host.snapshot().snapshot?.server.projectRoot || ''
+    const workspace = this.state.session.workspace
+    const cwd = workspace || this.host.snapshot().snapshot?.server.projectRoot || ''
     if (!cwd) throw new Error('Choose a workspace before loading models')
+    if (this.modelDiscovery?.providerId === providerId && this.modelDiscovery.cwd === cwd) return this.modelDiscovery.pending
     const baseline = provider?.configOptions
-    const result = await this.host.call(MODEL_DEFAULTS_DISCOVER, { providerId, cwd })
-    if (this.disposed) return
-    if (isRecord(result) && Array.isArray(result.configOptions)) {
+    const pending = this.host.call(MODEL_DEFAULTS_DISCOVER, { providerId, cwd }).then((result) => {
+      if (this.disposed || this.modelDiscovery?.pending !== pending || this.state.session.workspace !== workspace
+        || !isRecord(result) || !Array.isArray(result.configOptions)) return
       const currentProvider = this.catalog().providers.find((candidate) => candidate.id === providerId)
       if (currentProvider?.configOptions === baseline) {
         this.discoveredConfig.set(providerId, {
@@ -458,7 +533,11 @@ export class AgentSessionService implements ClientSessionService {
         })
       }
       if (this.providerId === providerId && !this.threadId && !this.chat) this.sync()
-    }
+    }).finally(() => {
+      if (this.modelDiscovery?.pending === pending) this.modelDiscovery = undefined
+    })
+    this.modelDiscovery = { providerId, cwd, pending }
+    return pending
   }
   saveModelDefaults(update: ModelDefaultsUpdate): Promise<void> { return saveModelDefaults(this.host, update) }
   setModel(model: string | undefined): void | Promise<void> {
@@ -603,9 +682,40 @@ export class AgentSessionService implements ClientSessionService {
     return operation
   }
 
+  private clearPendingPrompt(): void {
+    this.pendingPrompt = undefined
+    clearTimeout(this.promptTimer)
+    this.promptTimer = undefined
+  }
+
+  // A dropped reply does not tell us whether the agent started the turn.
+  // Wait briefly for its exact local ID, without ever resending the input.
+  private checkRecordedTurn(messageId: string, generation: number, lost: Error): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer)
+        this.checkDelivery = undefined
+        if (error) reject(error)
+        else resolve()
+      }
+      const timer = setTimeout(() => finish(lost), 1_500)
+      this.checkDelivery = () => {
+        if (this.disposed || generation !== this.generation) return finish(lost)
+        const chat = this.chat
+        const row = chat?.activities.findLast(item => item.kind === 'user' && item.id === messageId)
+        if (!chat || !row) return
+        if (chat.problem) return finish(new Error(chat.problem))
+        // A row can be published in "sending" before the provider accepts it.
+        if (row.turnId || (!chat.turnId && chat.turn === 'running')) finish()
+      }
+      this.checkDelivery()
+    })
+  }
+
   async send(draft: ClientDraft): Promise<void> {
     this.providerSelectionChanged = true
     if (this.providerId === 'codex') return this.native.send(draft)
+    if (!this.state.connected) throw new Error('Wait for this chat to connect before sending')
     if (this.sending || (!this.creating && this.state.turn.tag !== 'idle')) throw new Error('Wait for this agent to finish or stop the turn first')
     const input = agentPromptInput(draft)
     if (!input.length) return
@@ -625,12 +735,27 @@ export class AgentSessionService implements ClientSessionService {
     try {
       const id = await this.ensureThread()
       await this.configuring
-      await this.host.call('agent-chats.send', { id, input, permissionMode, ...(this.pendingPrompt === prompt ? { messageId: prompt.id } : {}) })
+      const messageId = this.pendingPrompt === prompt ? prompt.id : undefined
+      const epoch = this.host.snapshot().connectionEpoch
+      await this.host.call('agent-chats.send', { id, input, permissionMode, ...(messageId ? { messageId } : {}) }).catch((error: unknown) => {
+        const host = this.host.snapshot()
+        if (!messageId || generation !== this.generation || (host.connected && host.connectionEpoch === epoch)
+          || !(error instanceof Error) || error.message !== 'connection lost before the harness replied') throw error
+        return this.checkRecordedTurn(messageId, generation, error)
+      })
+      // The RPC can finish just before the next batched chat update. Keep
+      // Send disabled across that gap, bounded if publication never arrives.
+      if (this.pendingPrompt === prompt && !this.disposed) {
+        this.promptTimer = setTimeout(() => {
+          this.promptTimer = undefined
+          this.sync()
+        }, 500)
+      }
     } catch (error) {
       if (generation === this.generation) {
         this.problem = error instanceof Error ? error.message : String(error)
         if (!this.chat?.activities.some((item) => item.kind === 'user')) this.startupPrompt = undefined
-        if (this.pendingPrompt === prompt) this.pendingPrompt = undefined
+        if (this.pendingPrompt === prompt) this.clearPendingPrompt()
       }
       throw error
     } finally {
@@ -654,7 +779,7 @@ export class AgentSessionService implements ClientSessionService {
     this.threadId = undefined
     this.chat = undefined
     this.startupPrompt = undefined
-    this.pendingPrompt = undefined
+    this.clearPendingPrompt()
     this.creating = undefined
     this.sending = false
     this.problem = undefined
@@ -678,11 +803,13 @@ export class AgentSessionService implements ClientSessionService {
     return this.native.setWorkingDirectory?.(directory) ?? false
   }
   async openThread(thread: ThreadSummary): Promise<void> {
+    if (thread.id === this.threadId && (this.openingChat || this.sending
+      || (this.chat && !this.problem && !this.openProblem && !this.chat.problem && this.chat.remote?.state !== 'disconnected'))) return
     this.cancelChatOpen()
     this.pendingRestore = undefined
     this.providerSelectionChanged = true
     this.startupPrompt = undefined
-    this.pendingPrompt = undefined
+    this.clearPendingPrompt()
     this.draftConfig.clear()
     this.configuring = Promise.resolve()
     this.generation++
@@ -700,10 +827,12 @@ export class AgentSessionService implements ClientSessionService {
     }
     this.providerId = thread.providerId ?? this.catalog().threads.find((candidate) => candidate.id === thread.id)?.providerId ?? 'unknown'
     this.threadId = thread.id
-    this.requestedState = thread.id
+    this.selectedWorkspace = thread.cwd || undefined
+    this.permissionMode = undefined
     this.chat = undefined
+    const opening = this.openChat(thread.id, generation)
     this.sync()
-    if (await this.openChat(thread.id, generation) && !this.disposed && generation === this.generation) this.options.persist?.(thread.id)
+    if (await opening && !this.disposed && generation === this.generation) this.options.persist?.(thread.id)
   }
   async renameThread(id: string, name: string): Promise<void> {
     if (!isAgentChatId(id)) return this.native.renameThread(id, name)
@@ -729,5 +858,5 @@ export class AgentSessionService implements ClientSessionService {
     await this.host.call('agent-chats.approve', { id: this.threadId, requestId: String(id), optionId: result.optionId })
   }
   resolveProposal(id: string, decision: 'accept' | 'decline'): Promise<void> { return this.native.resolveProposal(id, decision) }
-  dispose(): void { this.disposed = true; this.cancelChatOpen(); this.generation++; this.cleanup.forEach((cleanup) => cleanup()); this.listeners.clear() }
+  dispose(): void { this.disposed = true; this.checkDelivery?.(); this.cancelChatOpen(); this.clearPendingPrompt(); this.generation++; this.cleanup.forEach((cleanup) => cleanup()); this.listeners.clear() }
 }

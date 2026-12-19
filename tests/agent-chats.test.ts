@@ -26,21 +26,155 @@ async function fixture(settings: { configOptions?: AgentConfigOption[]; agentId?
   const closeSession = vi.fn(async (sessionId: string) => {
     for (const [providerId, ids] of sessions) sessions.set(providerId, ids.filter(id => id !== sessionId))
   })
+  const canReleaseSession = vi.fn((sessionId: string) => sessions.get('gemini')?.includes(sessionId) === true)
   const provider = (id: string) => ({
-    snapshot: () => ({ id, label: id, protocol: 'acp', activeSessionIds: sessions.get(id) ?? [], ...(settings.agentId ? { agentId: settings.agentId } : {}) }),
+    snapshot: () => ({ id, label: id, protocol: 'acp', status: 'ready', activeSessionIds: sessions.get(id) ?? [], ...(settings.agentId ? { agentId: settings.agentId } : {}) }),
     createSession: async (options: AgentSessionOptions) => load(id, `${id}-session`, options),
     loadSession: (sessionId: string, options: AgentSessionOptions) => load(id, sessionId, options),
-    prompt, steer, stopTask, configure, closeSession, resolvePermission: permission, setPermissionMode: vi.fn(),
+    prompt, steer, stopTask, configure, closeSession, canReleaseSession, resolvePermission: permission, setPermissionMode: vi.fn(),
   }) as unknown as AgentProvider
-  const agents = { provider, cancel: vi.fn() } as unknown as AgentRegistry
+  const providers = new Map<string, AgentProvider>()
+  const agents = { provider: (id: string) => {
+    if (!providers.has(id)) providers.set(id, provider(id))
+    return providers.get(id)!
+  }, cancel: vi.fn() } as unknown as AgentRegistry
   const changed = vi.fn()
   const chats = new AgentChats(agents, directory, changed)
   cleanup.push(() => chats.dispose())
   await chats.load()
-  return { chats, agents, directory, sessions, prompt, steer, stopTask, permission, load, configure, closeSession, changed }
+  return { chats, agents, directory, sessions, prompt, steer, stopTask, permission, load, configure, closeSession, canReleaseSession, changed }
 }
 
 describe('saved ACP chats', () => {
+  it('recovers a lost worker once for a model selection and leaves ordinary rejections alone', async () => {
+    const model: AgentConfigOption = { id: 'model', name: 'Model', category: 'model', currentValue: 'other',
+      options: [{ value: 'neon', name: 'Neon' }, { value: 'other', name: 'Other' }] }
+    const f = await fixture({ configOptions: [model] })
+    const chat = await f.chats.create('gemini', '/tmp/project', 'ask')
+    f.load.mockClear()
+    f.configure.mockRejectedValueOnce(new Error('Model unavailable'))
+    await expect(f.chats.configure(chat.summary.id, 'model', 'neon')).rejects.toThrow('Model unavailable')
+    expect(f.load).not.toHaveBeenCalled()
+    f.configure.mockImplementationOnce(async () => {
+      f.sessions.clear()
+      throw new Error('Session not found')
+    })
+    await f.chats.configure(chat.summary.id, 'model', 'neon')
+    expect(chat.configOptions?.[0]?.currentValue).toBe('neon')
+    expect(f.load).toHaveBeenCalledOnce()
+    expect(f.configure).toHaveBeenCalledTimes(3)
+    expect(f.prompt).not.toHaveBeenCalled()
+  })
+
+  it('shares one reattachment across simultaneous requests, including restoration of the saved model', async () => {
+    const model: AgentConfigOption = { id: 'model', name: 'Model', category: 'model', currentValue: 'other',
+      options: [{ value: 'neon', name: 'Neon' }, { value: 'other', name: 'Other' }] }
+    const f = await fixture({ configOptions: [model] })
+    const chat = await f.chats.create('gemini', '/tmp/project', 'ask')
+    await f.chats.configure(chat.summary.id, 'model', 'neon')
+    f.sessions.clear()
+    f.load.mockClear()
+    f.configure.mockClear()
+    let finishRestore!: (options: AgentConfigOption[]) => void
+    f.configure.mockImplementationOnce(() => new Promise(resolve => { finishRestore = resolve }))
+    const first = f.chats.configure(chat.summary.id, 'model', 'neon')
+    await vi.waitFor(() => expect(f.configure).toHaveBeenCalledOnce())
+    // The provider already lists the ID, but its default model is not safe to prompt yet.
+    const send = f.chats.send(chat.summary.id, [{ type: 'text', text: 'Continue' }], 'ask')
+    await new Promise(resolve => setImmediate(resolve))
+    const early = chat.turn
+    finishRestore([{ ...model, currentValue: 'neon' }])
+    await Promise.all([first, send])
+    expect(early).toBe('idle')
+    expect(f.load).toHaveBeenCalledOnce()
+    expect(f.prompt).toHaveBeenCalledOnce()
+  })
+
+  it('stops only unmounted, idle, resumable workers after a grace period and reuses their saved transcript', async () => {
+    const f = await fixture()
+    const chat = await f.chats.create('gemini', '/tmp/project', 'ask')
+    const id = chat.summary.id
+    await f.chats.send(id, [{ type: 'text', text: 'Before' }], 'ask')
+    const base = { providerId: 'gemini', sessionId: chat.summary.providerSessionId, turnId: 'turn', occurredAt: new Date().toISOString() }
+    f.chats.event({ ...base, type: 'turn.started' })
+    const absent = new Set<string>()
+    await f.chats.releaseIdle(absent, 0)
+    await f.chats.releaseIdle(absent, 300_000)
+    f.chats.event({ ...base, type: 'turn.completed', stopReason: 'end_turn' })
+    await f.chats.releaseIdle(absent, 400_000)
+    await f.chats.releaseIdle(new Set([id]), 600_000)
+    await f.chats.releaseIdle(absent, 700_000)
+    await f.chats.releaseIdle(absent, 710_000)
+    expect(f.closeSession).not.toHaveBeenCalled()
+    await f.chats.releaseIdle(absent, 900_000)
+    expect(f.closeSession).toHaveBeenCalledExactlyOnceWith(base.sessionId)
+    f.load.mockClear()
+    expect((await f.chats.open(id)).activities.map(item => item.content)).toEqual(['Before'])
+    expect(f.load).not.toHaveBeenCalled()
+    await f.chats.send(id, [{ type: 'text', text: 'Next' }], 'ask')
+    expect(f.load).toHaveBeenCalledExactlyOnceWith('gemini', base.sessionId,
+      expect.objectContaining({ cwd: '/tmp/project', hasTranscript: true, permissionMode: 'ask' }))
+    expect(chat.activities.map(item => item.content)).toEqual(['Before', 'Next'])
+  })
+
+  it('does not lose a reopened transcript or race a new prompt against an unfinished close', async () => {
+    const f = await fixture()
+    const chat = await f.chats.create('gemini', '/tmp/project', 'ask')
+    chat.activities.push({ id: 'saved', kind: 'user', title: 'You', content: 'Saved', timestamp: '' })
+    const released = vi.fn()
+    let finish!: () => void
+    f.closeSession.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve })
+      f.sessions.clear()
+    })
+    f.load.mockClear()
+    await f.chats.releaseIdle(new Set(), 0, released)
+    const closing = f.chats.releaseIdle(new Set(), 120_000, released)
+    await f.chats.releaseIdle(new Set(), 240_000, released)
+    const sending = f.chats.send(chat.summary.id, [{ type: 'text', text: 'Again' }], 'ask')
+    await new Promise(resolve => setImmediate(resolve))
+    const early = chat.turn
+    finish()
+    await Promise.all([closing, sending])
+    expect(early).toBe('idle')
+    expect(released).not.toHaveBeenCalled()
+    expect(f.closeSession).toHaveBeenCalledOnce()
+    expect(f.load).toHaveBeenCalledOnce()
+    expect(f.prompt).toHaveBeenCalledOnce()
+    expect(chat.activities.map(item => item.content)).toEqual(['Saved', 'Again'])
+  })
+
+  it('keeps pending approvals, queued work and non-recoverable sessions, and tolerates a failed idle close', async () => {
+    const f = await fixture()
+    const chat = await f.chats.create('gemini', '/tmp/project', 'ask')
+    chat.activities.push({ id: 'saved', kind: 'user', title: 'You', content: 'Saved', timestamp: '' })
+    const released = vi.fn()
+    const sweep = (seconds: number) => f.chats.releaseIdle(new Set(), seconds * 1000, released)
+    const base = { providerId: 'gemini', sessionId: 'gemini-session', occurredAt: new Date().toISOString() }
+    f.chats.event({ ...base, type: 'permission.requested', requestId: 'request', toolCallId: 'tool', title: 'Read', options: [] })
+    expect(chat.requests).toHaveLength(1)
+    await sweep(0)
+    await sweep(130)
+    chat.requests = []
+    chat.queue = [{ id: 'later', draft: { text: 'Later', images: [], attachments: [], skills: [] } }]
+    await sweep(260)
+    await sweep(390)
+    chat.queue = []
+    f.canReleaseSession.mockReturnValueOnce(false)
+    await sweep(520)
+    await sweep(650)
+    expect(f.closeSession).not.toHaveBeenCalled()
+    f.closeSession.mockRejectedValueOnce(new Error('Busy'))
+    await sweep(780)
+    expect(f.closeSession).toHaveBeenCalledOnce()
+    expect(released).not.toHaveBeenCalled()
+    expect(chat.problem).toBeUndefined()
+    expect(f.sessions.get('gemini')).toEqual(['gemini-session'])
+    await sweep(840)
+    await sweep(960)
+    expect(released).toHaveBeenCalledExactlyOnceWith(chat.summary.id)
+  })
+
   it('restores a saved custom model before prompting while keeping other selectors strict', async () => {
     const catalog: AgentConfigOption[] = [
       { id: 'model', name: 'Model', category: 'model', allowCustom: true, currentValue: 'default', options: [{ value: 'default', name: 'Default' }] },
@@ -122,7 +256,7 @@ describe('saved ACP chats', () => {
     expect(saved.activities.at(-1)?.content).toBe('word '.repeat(250))
     expect(saved.summary).toMatchObject({ providerId: 'pi', providerSessionId: 'pi-session', cwd: '/tmp/project' })
     await restored.send(saved.summary.id, [{ type: 'text', text: 'Continue' }], 'ask')
-    expect(f.load).toHaveBeenLastCalledWith('pi', 'pi-session', { cwd: '/tmp/project', permissionMode: 'ask', mcpServers: [] })
+    expect(f.load).toHaveBeenLastCalledWith('pi', 'pi-session', { cwd: '/tmp/project', permissionMode: 'ask', mcpServers: [], hasTranscript: true })
     expect(f.prompt).toHaveBeenLastCalledWith('pi-session', [{ type: 'text', text: 'Continue' }])
   })
 

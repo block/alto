@@ -12,6 +12,13 @@ const chat: AgentChat = { summary: { id, providerId: 'pi', providerSessionId: 'p
   title: 'Pi chat', preview: '', createdAt: 1, updatedAt: 1 }, permissionMode: 'ask', turn: 'idle', activities: [], requests: [] }
 const draft = { text: 'Hello', images: [], attachments: [], skills: [] }
 
+function deferredReply() {
+  let resolve!: (value: JsonValue) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<JsonValue>((accept, fail) => { resolve = accept; reject = fail })
+  return { promise, resolve, reject }
+}
+
 function fixture() {
   const listeners = new Set<() => void>()
   const extensions: Record<string, JsonValue> = { 'agent-chats': { providers: [{ id: 'pi', label: 'Pi', capabilities: { images: true } }, { id: 'claude', label: 'Claude', capabilities: { images: true, steering: true } }], threads: [chat.summary as unknown as JsonValue] } }
@@ -37,11 +44,13 @@ function fixture() {
     }
     return { ok: true }
   })
-  const host = { call, snapshot: () => ({ connected: true, snapshot: harness }), subscribe: (listener: () => void) => {
+  let connectionEpoch = 1
+  const host = { call, snapshot: () => ({ connected: snapshot.connected, connectionEpoch, snapshot: harness }), subscribe: (listener: () => void) => {
     listeners.add(listener); return () => listeners.delete(listener)
   } } as unknown as ClientHostService
   const session = new AgentSessionService(native, host)
-  return { session, native, host, call, extensions, update: () => listeners.forEach((listener) => listener()) }
+  const update = (epoch = connectionEpoch) => { connectionEpoch = epoch; listeners.forEach((listener) => listener()) }
+  return { session, native, host, call, extensions, update }
 }
 
 describe('saved ACP transcript restoration', () => {
@@ -53,6 +62,75 @@ describe('saved ACP transcript restoration', () => {
 
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
+
+  it('keeps the draft editable and blocks submission under the prior chat’s permissions during a cold open', async () => {
+    const f = fixture()
+    const next = { ...saved, summary: { ...saved.summary, id: 'acp-22222222-2222-2222-2222-222222222222', cwd: '/tmp/other' } }
+    const response = deferredReply()
+    try {
+      await f.session.openThread(chat.summary)
+      f.session.setPermissionMode('full')
+      f.native.snapshot().session.permissionMode = 'full'
+      f.call.mockImplementationOnce(() => response.promise)
+      const opening = f.session.openThread(next.summary)
+      const repeated = f.session.openThread(next.summary)
+      expect(f.session.snapshot()).toMatchObject({ connected: false, canAcceptDirectInput: true,
+        session: { workspace: '/tmp/other', permissionMode: 'ask' } })
+      await expect(f.session.send(draft)).rejects.toThrow('connect')
+      f.extensions[agentChatStateKey(next.summary.id)] = next as unknown as JsonValue
+      f.update()
+      expect(f.session.snapshot()).toMatchObject({ connected: true, session: { permissionMode: 'ask' }, activities: next.activities })
+      f.session.setPermissionMode('auto')
+      response.resolve({ summary: next.summary, permissionMode: 'ask' } as unknown as JsonValue)
+      await Promise.all([opening, repeated])
+      await f.session.openThread(next.summary)
+      expect(f.session.snapshot().session.permissionMode).toBe('auto')
+      expect(f.call.mock.calls.map(([method]) => method)).toEqual(['agent-chats.open', 'agent-chats.open'])
+    } finally { f.session.dispose() }
+  })
+
+  it.each([true, false])('waits for a fresh snapshot after a dropped open (published chat present: %s)', async (published) => {
+    const f = fixture()
+    const dropped = deferredReply()
+    f.extensions[agentChatStateKey(id)] = saved as unknown as JsonValue
+    f.call.mockImplementationOnce(() => dropped.promise).mockResolvedValueOnce(saved as unknown as JsonValue)
+    try {
+      const opening = f.session.openThread(saved.summary)
+      dropped.reject(new Error('connection lost before the harness replied'))
+      f.native.snapshot().connected = false
+      f.update()
+      await opening
+      if (!published) delete f.extensions[agentChatStateKey(id)]
+      f.native.snapshot().connected = true
+      f.update()
+      expect(f.session.snapshot()).toMatchObject({ connected: false, activities: saved.activities })
+      expect(f.call).toHaveBeenCalledTimes(1)
+      f.update(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f.session.snapshot()).toMatchObject({ connected: true, activities: saved.activities })
+      expect(f.call).toHaveBeenCalledTimes(published ? 1 : 2)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { f.session.dispose() }
+  })
+
+  it('keeps the saved transcript visible while a remote connection replays partial history', async () => {
+    const f = fixture()
+    const publish = (replaying: boolean, activities: AgentChat['activities']) => {
+      f.extensions[agentChatStateKey(id)] = { ...saved, activities, remote: { state: 'connected', replaying } } as unknown as JsonValue
+      f.update()
+    }
+    try {
+      publish(false, saved.activities)
+      await f.session.openThread(saved.summary)
+      for (const partial of [[], saved.activities.slice(0, 1)]) {
+        publish(true, partial)
+        expect(f.session.snapshot().activities).toBe(saved.activities)
+      }
+      const complete = [...saved.activities, { ...saved.activities[1]!, id: 'another-answer' }]
+      publish(false, complete)
+      expect(f.session.snapshot().activities).toBe(complete)
+    } finally { f.session.dispose() }
+  })
 
   it('retries cold-start revision gates and hydrates saved messages from delayed extension state', async () => {
     const f = fixture()
@@ -108,6 +186,44 @@ describe('saved ACP transcript restoration', () => {
       f.update()
       expect(f.session.snapshot().activities).toEqual(saved.activities)
       expect(f.native.send).not.toHaveBeenCalled()
+    } finally { f.session.dispose() }
+  })
+
+  it('leaves room for controls while many ACP panes reconnect and skips panes closed in the meantime', async () => {
+    const f = fixture()
+    const sessions = Array.from({ length: 48 }, () => new AgentSessionService(f.native, f.host))
+    const release = deferredReply()
+    let active = 0
+    let peak = 0
+    f.call.mockImplementation(async (_method, payload) => {
+      const id = (payload as { id: string }).id
+      if (active >= 32) throw new Error('too many in-flight browser commands')
+      active++
+      peak = Math.max(peak, active)
+      await release.promise
+      active--
+      return { ...saved, summary: { ...saved.summary, id } } as unknown as JsonValue
+    })
+    try {
+      const opening = sessions.map(session => session.openThread({ ...saved.summary, id: `acp-${crypto.randomUUID()}` }))
+      sessions.at(-1)!.dispose()
+      release.resolve(null)
+      await Promise.all(opening)
+      expect(peak).toBeLessThan(32)
+      expect(f.call).toHaveBeenCalledTimes(sessions.length - 1)
+      expect(sessions.slice(0, -1).every(session => session.snapshot().activities === saved.activities)).toBe(true)
+    } finally { sessions.forEach(session => session.dispose()); f.session.dispose() }
+  })
+
+  it('recovers when other commands briefly occupy all harness slots during a saved chat open', async () => {
+    const f = fixture()
+    f.call.mockRejectedValueOnce(new Error('too many in-flight browser commands')).mockResolvedValueOnce(saved as unknown as JsonValue)
+    try {
+      const opening = f.session.openThread(saved.summary)
+      await vi.advanceTimersByTimeAsync(100)
+      await opening
+      expect(f.session.snapshot().activities).toEqual(saved.activities)
+      expect(f.call).toHaveBeenCalledTimes(2)
     } finally { f.session.dispose() }
   })
 
@@ -192,6 +308,28 @@ describe('saved ACP transcript restoration', () => {
 })
 
 describe('local ACP draft selections', () => {
+  it('shares model discovery across pickers and ignores a late result from the previous workspace', async () => {
+    const f = fixture()
+    const stale = deferredReply()
+    const models = (id: string) => ({ configOptions: [{ id: 'model', category: 'model', name: 'Model',
+      currentValue: id, options: [{ value: id, name: id }] }] })
+    f.extensions['agent-chats'] = { providers: [{ id: 'pi', label: 'Pi', protocol: 'acp', capabilities: {} }], threads: [] }
+    f.update()
+    f.session.setProvider('pi')
+    f.call.mockImplementationOnce(() => stale.promise).mockResolvedValueOnce(models('new'))
+    try {
+      const old = Promise.all([f.session.loadModels(), f.session.loadModels()])
+      expect(f.call).toHaveBeenCalledExactlyOnceWith('model-defaults.discover', { providerId: 'pi', cwd: '/tmp/project' })
+      f.native.snapshot().session.workspace = '/tmp/other'
+      f.update()
+      await f.session.loadModels()
+      stale.resolve(models('old'))
+      await old
+      expect(f.session.snapshot().session.model).toBe('new')
+      expect(f.call).toHaveBeenCalledTimes(2)
+    } finally { f.session.dispose() }
+  })
+
   function localDraft() {
     const f = fixture()
     const config: AgentConfigOption[] = [
@@ -1081,6 +1219,126 @@ describe('provider-aware browser sessions', () => {
       release()
       await sending
       expect(f.session.snapshot().activities.filter((item) => item.kind === 'user').map((item) => item.id)).toEqual([local])
+    } finally { f.session.dispose() }
+  })
+
+  it.each(['new', 'saved', 'warm'])('describes a %s Gemini connection only while the worker is starting', async (kind) => {
+    const f = fixture()
+    const next = { ...chat, summary: { ...chat.summary, providerId: 'gemini', providerSessionId: 'neon' } }
+    f.extensions['agent-chats'] = { providers: [{ id: 'gemini', label: 'Gemini', protocol: 'acp',
+      capabilities: {}, activeSessionIds: kind === 'warm' ? ['neon'] : [] }], threads: [next.summary] } as unknown as JsonValue
+    f.update()
+    const reply = deferredReply()
+    try {
+      if (kind === 'new') f.session.setProvider('gemini')
+      else {
+        f.call.mockResolvedValueOnce(next as unknown as JsonValue)
+        await f.session.openThread(next.summary)
+      }
+      f.call.mockImplementationOnce(() => reply.promise)
+      const sending = f.session.send(draft)
+      expect(f.session.snapshot().agentStatus.label).toBe(kind === 'new' ? 'Connecting to Gemini…' : kind === 'saved' ? 'Resuming Gemini…' : 'Working')
+      const prompt = f.session.snapshot().activities.at(-1)!
+      reply.resolve(next as unknown as JsonValue)
+      await sending
+      f.extensions[agentChatStateKey(id)] = { ...next, turn: 'running', activities: [prompt] } as unknown as JsonValue
+      f.update()
+      expect(f.session.snapshot().agentStatus.label).toBe('Working')
+    } finally { f.session.dispose() }
+  })
+
+  it.each(['state first', 'ack first', 'missing state', 'drop before publication', 'drop after publication', 'drop before completion'])('keeps ACP submission stable with %s', async (order) => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const reply = deferredReply()
+    try {
+      await f.session.openThread(chat.summary)
+      f.call.mockClear().mockImplementationOnce(() => reply.promise)
+      const sending = f.session.send(draft)
+      const prompt = f.session.snapshot().activities[0]!
+      const completed = order === 'drop before completion'
+      const publish = (epoch = 1) => {
+        f.extensions[agentChatStateKey(id)] = { ...chat, activities: [{ ...prompt, turnId: 'accepted' }],
+          turn: completed ? 'idle' : 'running', turnId: 'accepted' } as unknown as JsonValue
+        f.update(epoch)
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      if (order === 'state first' || order === 'drop after publication') {
+        publish()
+        expect(f.session.snapshot().turn.tag).toBe('running')
+      }
+      if (order.startsWith('drop')) {
+        f.native.snapshot().connected = false
+        f.update()
+        reply.reject(new Error('connection lost before the harness replied'))
+        await vi.advanceTimersByTimeAsync(300)
+        f.native.snapshot().connected = true
+        publish(2)
+        await expect(sending).resolves.toBeUndefined()
+      } else {
+        reply.resolve({ ok: true })
+        await sending
+      }
+      if (order === 'ack first') {
+        expect(f.session.snapshot().turn.tag).toBe('sending')
+        await expect(f.session.send(draft)).rejects.toThrow('Wait')
+        publish()
+      }
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(f.session.snapshot().turn.tag).toBe(order === 'missing state' || completed ? 'idle' : 'running')
+      expect(f.session.snapshot().activities.map(item => item.id)).toEqual([prompt.id])
+      expect(f.call).toHaveBeenCalledExactlyOnceWith('agent-chats.send', expect.objectContaining({ id, messageId: prompt.id }))
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { f.session.dispose(); vi.useRealTimers() }
+  })
+
+  it.each(['sending', 'running'])('keeps an unconfirmed send error through a cached reopen (%s) without retrying', async (turn) => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const reply = deferredReply(), reopened = deferredReply()
+    try {
+      await f.session.openThread(chat.summary)
+      f.call.mockClear().mockImplementationOnce(() => reply.promise).mockImplementationOnce(() => reopened.promise)
+      const sending = f.session.send(draft)
+      const rejected = expect(sending).rejects.toThrow('connection lost')
+      await vi.advanceTimersByTimeAsync(0)
+      const prompt = f.session.snapshot().activities[0]!
+      f.extensions[agentChatStateKey(id)] = { ...chat, activities: [prompt], turn, turnId: 'unrelated' } as unknown as JsonValue
+      f.native.snapshot().connected = false
+      f.update()
+      reply.reject(new Error('connection lost before the harness replied'))
+      await vi.advanceTimersByTimeAsync(300)
+      delete f.extensions[agentChatStateKey(id)]
+      f.native.snapshot().connected = true
+      f.update(2)
+      expect(f.session.snapshot().connected).toBe(false)
+      await vi.advanceTimersByTimeAsync(2_000)
+      await rejected
+      reopened.resolve(chat as unknown as JsonValue)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f.session.snapshot()).toMatchObject({ connected: true, turn: { tag: 'idle' },
+        activities: [{ kind: 'status', content: 'connection lost before the harness replied' }] })
+      expect(f.call.mock.calls.map(([method]) => method)).toEqual(['agent-chats.send', 'agent-chats.open'])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { f.session.dispose(); vi.useRealTimers() }
+  })
+
+  it('shows a retry over the previous error and keeps an explicit rejection even with a published turn', async () => {
+    const f = fixture()
+    const reply = deferredReply()
+    try {
+      f.extensions[agentChatStateKey(id)] = { ...chat, problem: 'Previous failure' } as unknown as JsonValue
+      await f.session.openThread(chat.summary)
+      f.call.mockImplementationOnce(() => reply.promise)
+      const sending = f.session.send(draft)
+      expect(f.session.snapshot().activities).toMatchObject([{ kind: 'user', content: draft.text }])
+      await vi.waitFor(() => expect(f.call).toHaveBeenCalledTimes(2))
+      f.extensions[agentChatStateKey(id)] = { ...chat, turn: 'running',
+        activities: [{ ...f.session.snapshot().activities[0], turnId: 'started' }] } as unknown as JsonValue
+      f.update()
+      reply.reject(new Error('Provider rejected this request'))
+      await expect(sending).rejects.toThrow('Provider rejected')
+      expect(f.session.snapshot().activities.at(-1)?.content).toBe('Provider rejected this request')
     } finally { f.session.dispose() }
   })
 

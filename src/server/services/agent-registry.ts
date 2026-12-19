@@ -58,6 +58,8 @@ export interface AgentPromptOptions {
 export interface AgentSessionOptions extends AgentPromptOptions {
   cwd: string
   permissionMode: PermissionMode
+  /** The caller has a saved transcript and can resume without history replay. */
+  hasTranscript?: boolean
   additionalDirectories?: string[]
   mcpServers?: AgentMcpServer[]
 }
@@ -219,6 +221,8 @@ export interface AgentProvider {
   steer?(sessionId: string, input: AgentPromptPart[], options?: AgentPromptOptions): Promise<'injected' | 'promptRequired'>
   stopTask?(sessionId: string, taskId: string): Promise<void>
   cancel(sessionId: string): Promise<void>
+  /** True only when an idle worker can be closed and later reattached by ID. */
+  canReleaseSession?(sessionId: string): boolean
   closeSession(sessionId: string): Promise<void>
   subscribe(listener: AgentEventListener): () => void
   stop(): Promise<void>

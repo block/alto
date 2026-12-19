@@ -47,11 +47,11 @@ If a package filter or registry outage prevents `npx` from starting, configure t
 
 An ACP entry can supply `initialConfig` to show model choices before starting its process. The connected agent's catalog replaces these choices and remains authoritative. This does not configure or authenticate models in the underlying CLI.
 
-Gemini uses the local `gemini --acp` executable. Install [Gemini CLI](https://geminicli.com/docs/get-started/installation/) and run `gemini` once to configure authentication before sending a Gemini chat in Alto. The process inherits the environment available to Alto. The profile sets `GEMINI_CLI_NO_RELAUNCH=true` so Alto owns the agent process directly and stopping the provider does not leave Gemini's launcher child running. Launch and authentication failures include setup instructions in the affected chat.
+The default Gemini provider runs the installed Antigravity CLI with `agy acp --process-per-session`. Run `agy acp --login` to sign in or configure a Gemini API key. Antigravity supplies the model, reasoning, and mode choices available to the current account. Selecting **Load models** opens a temporary session and closes it without sending a prompt.
 
-Gemini supports named model selection in the composer's **Model** menu after choosing **Agent → Gemini**, and in the new chat defaults page. **Agent default** keeps the CLI-configured model; selecting a named model, such as Gemini 4 Argon, applies that choice before the first prompt. Alto supports Gemini's older `models` catalog and `session/set_model` operation as well as standard ACP `configOptions` when supplied. Configuration failures appear in the affected chat. Gemini does not expose a separate reasoning-effort control through ACP, and Alto does not invent one. Gemini still uses the shared streaming transcript, approvals, attachments, Cordis bridge, queue, cancellation, and saved-session flow. It does not advertise Alto's steering or child-session extensions.
+Alto keeps Gemini sessions available in every open pane, including background tabs. Once a chat has been absent from all tabs for at least two minutes, Alto can close its idle worker if the adapter supports closing and restoring sessions. Active turns, child tasks, queued messages, questions, and approvals keep the worker alive. Reopening the chat displays its saved transcript. The next send or configuration change reconnects to the original session and restores its settings.
 
-A live check with Gemini CLI `0.62.0-preview.0` completed a prompt and stopped the process cleanly. Reopening the same session after restarting the provider failed with `No previous sessions found for this project`, despite the CLI advertising `loadSession`. Alto retains its transcript and reports the resume failure. Resume on that CLI version is not verified; no fallback silently starts a replacement conversation.
+If a worker disappears, Alto can reconnect for a model selection without restarting other chats. Alto leaves a failed prompt for the user to retry. Conversations from the older Gemini CLI remain readable even if Antigravity cannot resume their session IDs.
 
 To expose custom Pi models before starting a session, configure them in Pi's local `~/.pi/agent/models.json` and add matching `initialConfig` entries to the `pi-acp` plugin in `program/cordis.json`. Authentication stays in Pi's local provider configuration.
 
@@ -63,7 +63,7 @@ Claude was tested with the real local adapter.
 
 | Feature | ACP behavior |
 | --- | --- |
-| Model, reasoning, agent mode | Uses advertised session config options and supports older model and mode catalogs in the same composer picker. Claude, Gemini, and configured Pi models offer choices before the first message. Gemini supports named models but exposes no separate reasoning setting through ACP. |
+| Model, reasoning, agent mode | Uses advertised session config options and supports older model and mode catalogs in the same composer picker. Claude, Gemini, and configured Pi models offer choices before the first message. Gemini shows reasoning choices when Antigravity advertises them. |
 | New chat defaults | Settings remembers a default provider and separate model and reasoning choices per provider. Only supported reasoning levels appear; existing chats retain their selections. |
 | Streaming text and thoughts | Retained in the transcript, grouped by turn, with a final answer and elapsed time on completion. |
 | Tool output | Commands and tool calls use the existing activity rows. Text output and status changes are retained. |
@@ -102,6 +102,8 @@ Native provider and session IDs identify each conversation. Alto uses stable cha
 ## Ownership and persistence
 
 `AgentRegistry` ties each process provider to its Cordis fiber. `acp-provider.ts` handles ACP transport and translates configuration, text, tools, plans, permissions, questions, usage, steering, and child-session lifecycle events. `agent-chats.ts` owns the saved conversations and submission queues. `agent-session.client.ts` adapts those conversations to Alto's existing pane-owned session interface; native Codex calls keep their existing route.
+
+Alto allows 30 seconds for the ACP process to launch and initialize. This limit does not apply to prompts or transcript replay. When Alto already has a transcript and the adapter advertises `session/resume`, it can reattach without replay. Imports and adapters that only support `session/load` still use the full history. Alto falls back to loading if the adapter explicitly reports that the advertised resume method is unavailable.
 
 ACP chat IDs use a separate namespace and never go to Codex's thread or queue methods. Decisions are checked against both the pending request and its owning chat. Cancelling, disconnecting, or unloading resolves pending protocol requests and ends streaming. Reloading the chat fiber closes its active sessions before persisting them as interrupted.
 

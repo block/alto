@@ -132,6 +132,7 @@ function conversationSnapshot(state: ClientSessionSnapshot, showUnscopedRequests
     threadId: state.threadId,
     turn: state.turn,
     connectionError: state.connectionError,
+    connectionLabel: state.turn.tag === 'sending' && state.agentStatus?.state === 'starting' ? state.agentStatus.label : undefined,
     ...(state.remoteLocation !== undefined ? { remoteLocation: state.remoteLocation } : {}),
     ...(state.remoteStarting !== undefined ? { remoteStarting: state.remoteStarting } : {}),
     hasEarlierActivities: state.hasEarlierActivities,
@@ -153,6 +154,7 @@ function sameConversationSnapshot(
     && left.threadId === right.threadId
     && left.turn.tag === right.turn.tag
     && left.connectionError === right.connectionError
+    && left.connectionLabel === right.connectionLabel
     && left.remoteLocation === right.remoteLocation
     && left.remoteStarting === right.remoteStarting
     && left.hasEarlierActivities === right.hasEarlierActivities
@@ -688,7 +690,8 @@ export function ConversationSurface({
               items={state.activities}
               markdown={surface.markdown ?? true}
               active={state.turn.tag !== 'idle'}
-              activeLabel={state.remoteStarting ? <RemoteSessionStartup state={state} visible={activityVisible} /> : undefined}
+              activeLabel={state.remoteStarting ? <RemoteSessionStartup state={state} visible={activityVisible} />
+                : state.connectionLabel && <span role="status">{state.connectionLabel}</span>}
               waitingFor={state.waitingFor}
               windowKey={state.threadId ?? 'new-thread'}
               hasEarlier={state.hasEarlierActivities}

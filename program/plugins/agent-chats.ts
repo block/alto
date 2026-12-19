@@ -1,4 +1,5 @@
 import type {} from './conversation-titles-api.js'
+import type { WorkspaceHistoryService } from './workspace-history-api.js'
 import type { TurnProgram } from '../../src/server/services/turn-program.js'
 import { applyAgentChatEvent } from './agent-chat-events.js'
 import { resolveDraftConfigValue } from './agent-model-options.js'
@@ -16,9 +17,9 @@ import { errorMessage, isRecord, type JsonValue, type PermissionMode, type Threa
 import { AGENT_CHATS_STATE, agentChatStateKey, isAgentChatId, type AgentChat, agentPromptInput } from './agent-chats-api.js'
 import type { RemoteWorkspace } from './remote-workspace-api.js'
 import { remoteLaunchTarget, type RemoteLaunchTarget } from './remote-launch-api.js'
-import { snapshotJson } from '../../src/shared/json-snapshot.js'
 
 const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue
+const DETACHED_GRACE_MS = 120_000
 // Child history is fetched through orchestrator.open. Broadcasting it with every
 // chat update can fill the harness socket buffer and disconnect the entire UI.
 function clientChat(chat: AgentChat): AgentChat {
@@ -59,6 +60,9 @@ export class AgentChats {
   private readonly queueStarting = new Set<string>()
   private readonly steering = new Set<string>()
   private readonly starting = new Map<string, Promise<void>>()
+  private readonly attaching = new Map<string, Promise<void>>()
+  private readonly releasing = new Map<string, Promise<void>>()
+  private readonly detachedSince = new Map<string, number>()
 
   constructor(
     private readonly agents: AgentRegistry,
@@ -208,6 +212,7 @@ export class AgentChats {
 
   async open(id: string): Promise<AgentChat> {
     if (!isAgentChatId(id) || (!this.store.has(id) && !this.discovered.has(id))) throw new Error('Agent chat was not found')
+    this.detachedSince.delete(id)
     const cached = this.chats.get(id)
     if (cached && cached.historyLoaded !== false && (!cached.remote || cached.remote.state !== 'disconnected')) return cached
     const pending = this.loading.get(id)
@@ -252,7 +257,83 @@ export class AgentChats {
     return loading
   }
 
-  private async resume(chat: AgentChat): Promise<void> {
+  /** Keep hidden panes warm. Only a worker absent from every tab for a full
+   * grace period, with no turn, queued work or pending decision, can close. */
+  async releaseIdle(
+    mounted: ReadonlySet<string>, now = Date.now(), released?: (id: string) => void,
+    published: Iterable<string> = this.chats.keys(),
+  ): Promise<void> {
+    if (!this.active) return
+    const pending: Promise<void>[] = []
+    const sessions = new Map<string, Set<string>>()
+    for (const id of published) {
+      const chat = this.chats.get(id)
+      if (!chat) continue
+      if (mounted.has(id) || chat.remote || chat.turn !== 'idle' || !chat.activities.length
+        || chat.requests.length || chat.queue?.length || chat.children?.some(child => taskActive(child.task))
+        || this.loading.has(id) || this.attaching.has(id) || this.starting.has(id)
+        || this.steering.has(id) || this.queueStarting.has(id)) {
+        this.detachedSince.delete(id)
+        continue
+      }
+      if (this.releasing.has(id)) continue
+      const { providerId, providerSessionId: sessionId } = chat.summary
+      let provider
+      try { provider = this.agents.provider(providerId) }
+      catch { this.detachedSince.delete(id); continue }
+      const closeWorker = provider.canReleaseSession?.(sessionId)
+      if (!closeWorker) {
+        // Reopening a local transcript for reading does not start a worker.
+        // It can leave the reconnect snapshot after the same grace period.
+        let attached = sessions.get(providerId)
+        if (!attached) sessions.set(providerId, attached = new Set(provider.snapshot().activeSessionIds))
+        if (attached.has(sessionId)) { this.detachedSince.delete(id); continue }
+      }
+      const since = this.detachedSince.get(id)
+      if (since === undefined) { this.detachedSince.set(id, now); continue }
+      if (now - since < DETACHED_GRACE_MS) continue
+      if (!closeWorker) {
+        this.detachedSince.delete(id)
+        released?.(id)
+        continue
+      }
+      const closing = provider.closeSession(sessionId).then(() => {
+        this.bridge?.revoke(id)
+        // An open during close may already have republished this transcript.
+        if (this.active && this.detachedSince.has(id)) released?.(id)
+      }).catch(() => {
+        // Idle cleanup is optional. A later sweep can retry after the grace period.
+      }).finally(() => {
+        this.releasing.delete(id)
+        this.detachedSince.delete(id)
+      })
+      this.releasing.set(id, closing)
+      pending.push(closing)
+    }
+    await Promise.all(pending)
+  }
+
+  private resume(chat: AgentChat, configure?: () => Promise<void>): Promise<void> {
+    const id = chat.summary.id
+    const previous = this.attaching.get(id)
+    // Providers publish the session ID before its saved model has been
+    // restored. A concurrent send must wait for the entire operation.
+    if (previous && !configure) return previous
+    const operation = (async () => {
+      if (previous) await previous
+      const closing = this.releasing.get(id)
+      if (closing) await closing
+      if (!this.active) throw new Error('Agent chats was closed')
+      await this.attach(chat)
+      if (configure) await configure()
+    })().finally(() => {
+      if (this.attaching.get(id) === operation) this.attaching.delete(id)
+    })
+    this.attaching.set(id, operation)
+    return operation
+  }
+
+  private async attach(chat: AgentChat): Promise<void> {
     const provider = this.agents.provider(chat.summary.providerId)
     const snapshot = provider.snapshot()
     const sessionId = chat.summary.providerSessionId
@@ -266,7 +347,12 @@ export class AgentChats {
       return
     }
     const desired = structuredClone(chat.configOptions ?? [])
-    const session = await provider.loadSession(sessionId, { cwd: chat.summary.cwd, permissionMode: chat.permissionMode, ...await this.promptOptions(chat.summary.id, chat.summary.cwd), mcpServers: await this.bridge?.attach(chat.summary.id) ?? [] })
+    const session = await provider.loadSession(sessionId, {
+      cwd: chat.summary.cwd, permissionMode: chat.permissionMode,
+      ...(chat.historyLoaded !== false && chat.activities.length ? { hasTranscript: true } : {}),
+      ...await this.promptOptions(chat.summary.id, chat.summary.cwd),
+      mcpServers: await this.bridge?.attach(chat.summary.id) ?? [],
+    })
     if (!this.active) { await provider.closeSession(sessionId); throw new Error('Agent chats was closed') }
     let config = session.configOptions ?? []
     try {
@@ -528,13 +614,26 @@ export class AgentChats {
 
   async configure(id: string, configId: string, value: string): Promise<void> {
     const chat = await this.open(id)
-    await this.resume(chat)
-    const provider = this.agents.provider(chat.summary.providerId)
-    if (!provider.configure) throw new Error('This agent does not support configuration')
-    chat.configOptions = await provider.configure(chat.summary.providerSessionId, configId, value)
-    chat.configurationRevision = (chat.configurationRevision ?? 0) + 1
-    this.publish(chat)
-    await this.store.save(chat)
+    await this.resume(chat, async () => {
+      const provider = this.agents.provider(chat.summary.providerId)
+      if (!provider.configure) throw new Error('This agent does not support configuration')
+      const sessionId = chat.summary.providerSessionId
+      try {
+        chat.configOptions = await provider.configure(sessionId, configId, value)
+      } catch (error) {
+        // A worker may have exited while the shared process stayed healthy.
+        // Retry this idempotent selection once only if the provider detached it.
+        const snapshot = provider.snapshot()
+        if (!this.active || chat.remote || chat.turn !== 'idle' || snapshot.protocol !== 'acp'
+          || snapshot.status !== 'ready' || snapshot.activeSessionIds.includes(sessionId)
+          || this.agents.provider(chat.summary.providerId) !== provider) throw error
+        await this.attach(chat)
+        chat.configOptions = await provider.configure(sessionId, configId, value)
+      }
+      chat.configurationRevision = (chat.configurationRevision ?? 0) + 1
+      this.publish(chat)
+      await this.store.save(chat)
+    })
   }
 
   async answer(id: string, requestId: string, response: unknown): Promise<void> {
@@ -581,6 +680,7 @@ export class AgentChats {
 
   private publish(chat: AgentChat, touch = true): void {
     if (!this.active) return
+    this.detachedSince.delete(chat.summary.id)
     if (touch) chat.summary.updatedAt = Math.floor(Date.now() / 1000)
     this.store.updateSummary(chat)
     this.changed(chat)
@@ -592,7 +692,11 @@ export class AgentChats {
     // A reloaded chat fiber must not leave an unobserved turn running in its provider.
     await Promise.allSettled([...this.chats.values()].map(async (chat) => {
       chat.queuePaused = true
-      try { await this.agents.provider(chat.summary.providerId).closeSession(chat.summary.providerSessionId) }
+      try {
+        const closing = this.releasing.get(chat.summary.id)
+        if (closing) await closing
+        else await this.agents.provider(chat.summary.providerId).closeSession(chat.summary.providerSessionId)
+      }
       finally {
         if (chat.remote) { chat.remote.state = 'disconnected'; this.store.schedule(chat); return }
         chat.turn = 'idle'; chat.requests = []
@@ -610,37 +714,46 @@ export class AgentChats {
 const plugin = async (ctx: Context, config: { historyProviders?: string[] } = {}) => {
   const agents = ctx.agents
   const extensions = ctx.clientExtensions
-  const states = new Map<string, ReturnType<typeof extensions.registerState>>()
+  const states = new Map<string, { registration: ReturnType<typeof extensions.registerState>; summary: string }>()
   let active = true
   let timer: ReturnType<typeof setTimeout> | undefined
   const updates = new Map<string, AgentChat>()
   const catalog = extensions.registerState(ctx, AGENT_CHATS_STATE, { providers: [], threads: [] })
   let catalogValue = ''
+  let catalogDirty = false
   const publishCatalog = () => {
     if (!active) return
+    catalogDirty = false
     const value = { providers: agents.snapshot().filter((provider) => provider.protocol !== 'codex-app-server'), threads: chats.threads(), historyErrors: chats.historyErrors() }
     const serialized = JSON.stringify(value)
-    if (serialized !== catalogValue) { catalogValue = serialized; catalog.update(json(value)) }
+    if (serialized !== catalogValue) { catalogValue = serialized; catalog.update(value as unknown as JsonValue) }
   }
   const publish = (chat: AgentChat) => {
     if (!active) return
     const id = chat.summary.id
+    updates.delete(id)
     const existing = states.get(id)
-    // Chat data contains only JSON values and optional undefined fields. Copy
-    // it without stringify/parse, which recopied the full transcript every 32 ms.
-    const value = snapshotJson(clientChat(chat) as unknown as JsonValue)
-    if (existing) existing.update(value)
-    else states.set(id, extensions.registerState(ctx, agentChatStateKey(id), value))
+    // The registry snapshots mutable input, sharing unchanged transcript items.
+    // Only rebuild the full history catalog when this chat's summary changed.
+    const value = clientChat(chat) as unknown as JsonValue
+    const summary = JSON.stringify(chat.summary)
+    if (existing?.summary !== summary) catalogDirty = true
+    if (existing) {
+      existing.summary = summary
+      existing.registration.update(value)
+    } else {
+      states.set(id, { registration: extensions.registerState(ctx, agentChatStateKey(id), value), summary })
+    }
   }
   const bridge = new AgentToolBridge(ctx.tools, (id) => chats.toolContext(id))
   const chats: AgentChats = new AgentChats(agents, path.join(ctx.program.projectRoot, '.codex-cordis', 'agent-chats'), (chat) => {
     if (!active) return
     if (chat) updates.set(chat.summary.id, chat)
+    else catalogDirty = true
     if (!timer) timer = setTimeout(() => {
       timer = undefined
       for (const chat of updates.values()) publish(chat)
-      updates.clear()
-      publishCatalog()
+      if (catalogDirty) publishCatalog()
       ctx.emit('agent-chats/changed')
     }, 32)
   }, bridge, ctx.turnProgram, config?.historyProviders ?? ['claude'])
@@ -649,6 +762,25 @@ const plugin = async (ctx: Context, config: { historyProviders?: string[] } = {}
   await chats.load()
   if (!active) return
   publishCatalog()
+  ctx.effect(() => {
+    const sweep = setInterval(() => {
+      // Workspace Layout is optional and can be hot-reloaded independently.
+      const history = ctx.get('workspaceHistory', false) as WorkspaceHistoryService | undefined
+      const tabs = history?.tabs()
+      if (!active || !tabs?.length) return
+      const mounted = new Set(tabs.flatMap(tab => tab.panes.flatMap(pane => pane.threadId ? [pane.threadId] : [])))
+      void chats.releaseIdle(mounted, Date.now(), (id) => {
+        // A later open republishes the saved chat. Until then, keep its
+        // transcript out of the full snapshot sent to reconnecting clients.
+        updates.delete(id)
+        const state = states.get(id)
+        states.delete(id)
+        void state?.registration.dispose()
+      }, states.keys())
+    }, 60_000)
+    sweep.unref()
+    return () => clearInterval(sweep)
+  }, 'agentChats.idleWorkers')
   void chats.refreshHistory()
   ctx.on('agents/changed', () => { chats.providersChanged(); publishCatalog() })
   ctx.on('agents/event', (event) => chats.event(event))
@@ -674,7 +806,7 @@ const plugin = async (ctx: Context, config: { historyProviders?: string[] } = {}
   // fill the socket while the browser was busy rendering.
   method('open', async (payload) => {
     const chat = await chats.open(required(payload.id, 'id'))
-    publish(chat)
+    if (!states.has(chat.summary.id) || updates.has(chat.summary.id)) publish(chat)
     return { summary: chat.summary, permissionMode: chat.permissionMode }
   })
   for (const operation of ['send', 'steer'] as const) method(operation, async (payload) => {
@@ -690,6 +822,10 @@ const plugin = async (ctx: Context, config: { historyProviders?: string[] } = {}
     const messageId = typeof payload.messageId === 'string' && /^user:local:[0-9a-f-]{36}$/u.test(payload.messageId) ? payload.messageId : undefined
     if (operation === 'steer') await chats.steer(id, input)
     else await chats.send(id, input, permissionMode(payload.permissionMode), messageId ? { messageId } : {})
+    // Acknowledge after the accepted prompt is visible. Otherwise the client
+    // briefly sees an idle chat between acknowledgement and the next frame.
+    const update = updates.get(id)
+    if (update) publish(update)
     // The chat state already carries the result. Returning the whole transcript
     // again would send a long chat to the browser twice at the end of each turn.
     return { ok: true }

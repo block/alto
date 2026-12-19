@@ -33,7 +33,7 @@ function updatesName(event: HarnessEvent, name: string): boolean {
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
 
-async function fixture() {
+async function fixture(idle?: { mounted: string[]; close: (sessionId: string) => Promise<void> }) {
   const root = await mkdtemp(path.join(tmpdir(), 'alto-agent-transport-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
@@ -59,15 +59,22 @@ async function fixture() {
     expect(createCodexProcess, 'ACP conversations must not start Codex').not.toHaveBeenCalled()
   })
   ctx.provide('tools', {} as Context['tools'])
+  if (idle) ctx.provide('workspaceHistory', {
+    tabs: () => [{ id: 'background', title: 'Background', active: false,
+      panes: idle.mounted.map(threadId => ({ id: threadId, kind: 'chat', threadId })) }],
+    conversations: () => [],
+  })
   const steer = vi.fn(async () => 'injected' as const)
+  let attached = true
   const provider: AgentProvider = {
-    snapshot: () => ({ id: 'claude', label: 'Claude', protocol: 'acp', status: 'ready', activeSessionIds: ['session'],
+    snapshot: () => ({ id: 'claude', label: 'Claude', protocol: 'acp', status: 'ready', activeSessionIds: attached ? ['session'] : [],
       capabilities: { images: false, resources: false, mcpServers: true, sessionHistory: true, sessionModes: false, steering: true } }),
     createSession: async () => ({ id: 'session', providerId: 'claude', cwd: root, createdAt: new Date().toISOString() }),
     prompt: async () => ({ id: 'turn', providerId: 'claude', sessionId: 'session', startedAt: new Date().toISOString() }),
     cancel: async () => {},
     steer,
-    closeSession: async () => {},
+    closeSession: async id => { await idle?.close(id); attached = false },
+    ...(idle ? { canReleaseSession: () => attached } : {}),
     subscribe: () => () => {},
     stop: async () => {},
   }
@@ -103,6 +110,62 @@ async function fixture() {
   }
   return { ctx, root, socket, events, steer, call, origin, protocol, bytes: () => bytes }
 }
+
+it('publishes the accepted ACP prompt before acknowledging Send over the socket', async () => {
+  const f = await fixture()
+  const chat = await f.ctx.agentChats.create('claude', process.cwd(), 'ask')
+  const id = chat.summary.id
+  await f.call('agent-chats.open', { id })
+  const offset = f.events.length
+  await f.call('agent-chats.send', { id, input: [{ type: 'text', text: 'Hello' }], permissionMode: 'ask' })
+  const after = f.events.slice(offset)
+  const update = after.findIndex(event => updatesName(event, agentChatStateKey(id)))
+  expect(update).toBeGreaterThanOrEqual(0)
+  expect(update).toBeLessThan(after.findIndex(event => event.type === 'command.result'))
+  expect(f.ctx.clientExtensions.snapshot()[agentChatStateKey(id)]).toMatchObject({ activities: [{ content: 'Hello' }] })
+})
+
+it('drops a closed tab’s idle transcript from reconnect snapshots and republishes it when reopened', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  cleanup.push(() => { vi.useRealTimers() })
+  const idle = { mounted: [] as string[], close: vi.fn(async () => {}) }
+  const f = await fixture(idle)
+  const chat = await f.ctx.agentChats.create('claude', process.cwd(), 'ask')
+  const id = chat.summary.id
+  const name = agentChatStateKey(id)
+  chat.activities.push({ id: 'saved', kind: 'user', title: 'You', content: 'Saved', timestamp: '' })
+  await f.call('agent-chats.open', { id })
+  idle.mounted.push(id)
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(idle.close).not.toHaveBeenCalled()
+  idle.mounted.pop()
+  await vi.advanceTimersByTimeAsync(179_000)
+  expect(idle.close).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(idle.close).toHaveBeenCalledExactlyOnceWith('session')
+  expect(f.ctx.clientExtensions.snapshot()[name]).toBeUndefined()
+  const second = new WebSocket(f.socket.url, f.protocol, { origin: f.origin })
+  cleanup.push(() => { second.terminate() })
+  const [data] = await once(second, 'message')
+  const initial = JSON.parse(data.toString()) as Extract<HarnessEvent, { type: 'snapshot' }>
+  expect(initial.payload.extensions[name]).toBeUndefined()
+  expect(initial.payload.extensions['agent-chats']).toMatchObject({ threads: [{ id }] })
+  const updates: HarnessEvent[] = []
+  second.on('message', data => updates.push(JSON.parse(data.toString()) as HarnessEvent))
+  second.send(JSON.stringify({ type: 'extension.call', requestId: 'reopen', programRevision: 1,
+    payload: { method: 'agent-chats.open', payload: { id } } }))
+  await vi.waitFor(() => expect(updates.some(event => updatesName(event, name))).toBe(true))
+  expect(f.ctx.clientExtensions.snapshot()[name]).toMatchObject({ activities: [{ content: 'Saved' }] })
+  // Reading the saved transcript did not start a worker. It must still be
+  // removable from future snapshots once this pane has gone away.
+  idle.mounted.push(id)
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(f.ctx.clientExtensions.snapshot()[name]).toBeDefined()
+  idle.mounted.pop()
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(f.ctx.clientExtensions.snapshot()[name]).toBeUndefined()
+  expect(idle.close).toHaveBeenCalledOnce()
+})
 
 it('sends only changed extension keys during bursts with large saved chat histories', async () => {
   const f = await fixture()

@@ -227,6 +227,9 @@ export class AcpProcessProvider implements AgentProvider {
   private opened: AcpOpenedConnection | undefined
   private readonly authenticating = new WeakMap<acp.ClientConnection, Promise<unknown>>()
   private startPromise: Promise<void> | undefined
+  private interruptStart: ((error: Error) => void) | undefined
+  private readonly closing = new WeakSet<AcpSessionRecord>()
+  private readonly configuring = new WeakMap<AcpSessionRecord, number>()
   private stopping = false
   private lifecycle = 0
   private stderrTail = ''
@@ -281,7 +284,7 @@ export class AcpProcessProvider implements AgentProvider {
         ? { additionalDirectories: [...options.additionalDirectories] }
         : {}),
     }))
-    if (lifecycle !== this.lifecycle || this.stopping) throw new Error('ACP provider stopped while creating the session')
+    if (lifecycle !== this.lifecycle || this.stopping || connection.signal.aborted) throw new Error('ACP provider stopped while creating the session')
     const session: AcpSessionRecord = {
       id: response.sessionId,
       providerId: this.options.id,
@@ -365,14 +368,19 @@ export class AcpProcessProvider implements AgentProvider {
       this.activeTurns.delete(sessionId)
       this.cancelPermissions(sessionId)
       this.finishChildren(sessionId, 'failed')
+      const missing = this.missingWorker(error)
       this.emit({
         type: 'turn.failed',
         providerId: this.options.id,
         sessionId,
         turnId: turn.id,
-        message: errorMessage(this.options.id === 'gemini-vertex' ? this.sessionError(error) : error),
+        message: missing
+          ? `The ${this.options.label} session disconnected. Send again to resume this chat.`
+          : errorMessage(this.options.id === 'gemini-vertex' ? this.sessionError(error) : error),
         occurredAt: now(),
       })
+      // Never replay a prompt. The next explicit send gets a fresh worker.
+      if (missing) this.forgetSession(session)
     }).finally(() => {
       if (this.activeTurns.get(sessionId) === turn.id) this.activeTurns.delete(sessionId)
     })
@@ -497,15 +505,50 @@ export class AcpProcessProvider implements AgentProvider {
     await this.connection().agent.notify(acp.methods.agent.session.cancel, { sessionId })
   }
 
+  canReleaseSession(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId)
+    const capabilities = this.initializeCapabilities()
+    if (!session || this.status !== 'ready' || this.stopping || !this.opened || this.opened.connection.signal.aborted
+      || !usesAntigravity(this.options) || !this.options.args?.includes('--process-per-session')
+      || !capabilities?.sessionCapabilities?.close || !(capabilities.loadSession || capabilities.sessionCapabilities.resume)
+      || this.activeTurns.has(sessionId) || this.agentTurns.has(sessionId) || this.replayUpdates.has(sessionId)
+      || this.replaying.has(sessionId) || this.closing.has(session) || this.configuring.has(session)) return false
+    for (const child of this.children.values()) if (child.root === sessionId && !child.terminal) return false
+    for (const pending of this.pendingPermissions.values()) if (this.rootSession(pending.sessionId) === sessionId) return false
+    for (const pending of this.pendingInputs.values()) if (this.rootSession(pending.sessionId) === sessionId) return false
+    return true
+  }
+
+  // Antigravity keeps the shared ACP transport open when a single worker
+  // exits. The session ID remains resumable, but is no longer attached.
+  private missingWorker(error: unknown): boolean {
+    return usesAntigravity(this.options) && error instanceof acp.RequestError && error.code === -32002
+  }
+
   async closeSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId)
     if (!session) return
-    if (this.activeTurns.has(sessionId)) await this.cancel(sessionId)
-    this.cancelPermissions(sessionId)
-    const canClose = this.initializeCapabilities()?.sessionCapabilities?.close !== undefined
-    if (canClose) {
-      await this.connection().agent.request(acp.methods.agent.session.close, { sessionId })
+    this.closing.add(session)
+    try {
+      if (this.activeTurns.has(sessionId)) await this.cancel(sessionId)
+      if (this.sessions.get(sessionId) !== session) return
+      this.cancelPermissions(sessionId)
+      if (this.initializeCapabilities()?.sessionCapabilities?.close) {
+        await this.connection().agent.request(acp.methods.agent.session.close, { sessionId })
+      }
+    } catch (error) {
+      if (!this.missingWorker(error)) throw error
+    } finally {
+      this.closing.delete(session)
     }
+    this.forgetSession(session)
+  }
+
+  private forgetSession(session: AcpSessionRecord): void {
+    const sessionId = session.id
+    if (this.sessions.get(sessionId) !== session) return
+    this.cancelPermissions(sessionId)
+    this.completions.delete(sessionId)
     this.activeTurns.delete(sessionId)
     this.finishAgentTurn(sessionId, 'cancelled')
     this.sessions.delete(sessionId)
@@ -532,16 +575,29 @@ export class AcpProcessProvider implements AgentProvider {
   }
 
   async stop(): Promise<void> {
-    this.lifecycle += 1
     this.stopping = true
-    for (const sessionId of this.sessions.keys()) { this.cancelPermissions(sessionId); this.finishChildren(sessionId, 'stopped') }
-    for (const [sessionId, turnId] of [...this.activeTurns, ...this.agentTurns]) {
-      this.emit({ type: 'turn.failed', providerId: this.options.id, sessionId, turnId,
-        message: 'The agent was stopped. Send another message to resume this chat.', occurredAt: now() })
+    try {
+      await this.disconnect('stopped', 'The agent was stopped. Send another message to resume this chat.')
+    } finally {
+      this.stopping = false
+      this.setStatus('stopped')
     }
+  }
+
+  // Detach first so a late reply, stderr chunk, or close from this transport
+  // cannot mutate a replacement connection (even for the same session ID).
+  private async disconnect(reason: 'failed' | 'stopped', message: string): Promise<void> {
     const opened = this.opened
+    this.lifecycle += 1
     this.opened = undefined
+    this.initialized = undefined
     this.startPromise = undefined
+    this.interruptStart?.(new Error(message))
+    this.interruptStart = undefined
+    for (const sessionId of this.sessions.keys()) { this.cancelPermissions(sessionId); this.finishChildren(sessionId, reason) }
+    for (const [sessionId, turnId] of [...this.activeTurns, ...this.agentTurns]) {
+      this.emit({ type: 'turn.failed', providerId: this.options.id, sessionId, turnId, message, occurredAt: now() })
+    }
     this.sessions.clear()
     this.children.clear()
     this.activeTurns.clear()
@@ -549,9 +605,10 @@ export class AcpProcessProvider implements AgentProvider {
     this.completions.clear()
     this.toolCalls.clear()
     this.toolTurns.clear()
+    this.replaying.clear()
+    this.replayUpdates.clear()
+    this.geminiConfigRequests.clear()
     if (opened) await opened.close()
-    this.setStatus('stopped')
-    this.stopping = false
   }
 
   private initialized: acp.InitializeResponse | undefined
@@ -560,28 +617,47 @@ export class AcpProcessProvider implements AgentProvider {
     return this.initialized?.agentCapabilities
   }
 
-  private async ensureStarted(): Promise<void> {
-    if (this.status === 'ready' && this.opened) return
-    if (!this.startPromise) {
-      const lifecycle = ++this.lifecycle
-      this.startPromise = this.start(lifecycle).catch((error: unknown) => {
-        if (lifecycle === this.lifecycle) {
-          const detail = this.stderrTail.trim()
-          const message = detail ? `${errorMessage(error)}: ${detail}` : errorMessage(error)
-          const failure = new Error([message, this.options.setupHint].filter(Boolean).join('\n\n'), { cause: error })
-          this.setStatus('failed', failure.message)
-          this.startPromise = undefined
-          throw failure
-        }
-        throw error
-      })
-    }
-    await this.startPromise
+  private ensureStarted(): Promise<void> {
+    if (this.stopping) return Promise.reject(new Error(`${this.options.label} ACP provider is stopping`))
+    if (this.status === 'ready' && this.opened) return Promise.resolve()
+    if (this.startPromise) return this.startPromise
+    this.stderrTail = ''
+    const startup = this.start(++this.lifecycle)
+    this.startPromise = startup
+    this.setStatus('starting')
+    return startup
   }
 
   private async start(lifecycle: number): Promise<void> {
-    this.stderrTail = ''
-    this.setStatus('starting')
+    // Bound launch and negotiation only. Prompts and session replays can take
+    // much longer, and share this transport with unrelated conversations.
+    const interrupted = new Promise<never>((_, reject) => { this.interruptStart = reject })
+    const timeout = setTimeout(() => {
+      if (lifecycle === this.lifecycle) this.interruptStart?.(new Error(`${this.options.label} ACP connection timed out after 30 seconds. Try again.`))
+    }, 30_000)
+    timeout.unref()
+    try {
+      // Publish startPromise before the factory or a status listener can reenter.
+      const initialized = await Promise.race([interrupted, Promise.resolve().then(() => this.initialize(lifecycle))])
+      if (lifecycle !== this.lifecycle || !this.opened) throw new Error(`${this.options.label} ACP provider stopped while initializing`)
+      this.opened.connection.signal.throwIfAborted()
+      this.interruptStart = undefined
+      this.ready(initialized)
+    } catch (error) {
+      if (lifecycle !== this.lifecycle) throw error
+      const detail = this.stderrTail.trim()
+      const message = detail ? `${errorMessage(error)}: ${detail}` : errorMessage(error)
+      const failure = new Error([message, this.options.setupHint].filter(Boolean).join('\n\n'), { cause: error })
+      void this.disconnect('failed', failure.message).catch(() => {})
+      this.setStatus('failed', failure.message)
+      throw failure
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  private async initialize(lifecycle: number): Promise<acp.InitializeResponse> {
+    if (lifecycle !== this.lifecycle || this.stopping) throw new Error(`${this.options.label} ACP provider stopped while starting`)
     if (usesLegacyGeminiCli(this.options) && this.options.prepareGeminiReasoning) {
       try {
         await this.options.prepareGeminiReasoning()
@@ -591,43 +667,37 @@ export class AcpProcessProvider implements AgentProvider {
       }
       if (lifecycle !== this.lifecycle || this.stopping) throw new Error('Gemini stopped during configuration')
     }
+    const current = () => lifecycle === this.lifecycle && !this.stopping
     const app = acp.client({ name: 'Alto' })
       .onRequest(acp.methods.client.session.requestPermission, (ctx) => (
-        this.requestPermission(ctx.params)
+        current() ? this.requestPermission(ctx.params) : { outcome: { outcome: 'cancelled' } }
       ))
-      .onRequest(acp.methods.client.elicitation.create, (ctx) => this.requestInput(ctx.params))
-      .onNotification(CHILD_UPDATE, childNotification, (ctx) => this.acceptChild(ctx.params))
+      .onRequest(acp.methods.client.elicitation.create, (ctx) => current() ? this.requestInput(ctx.params) : { action: 'cancel' })
+      .onNotification(CHILD_UPDATE, childNotification, (ctx) => { if (current()) this.acceptChild(ctx.params) })
       .onNotification(acp.methods.client.session.update, (ctx) => {
-        this.acceptUpdate(ctx.params)
+        if (current()) this.acceptUpdate(ctx.params)
       })
     const opened = this.options.openConnection
       ? await this.options.openConnection(app)
-      : await spawnConnection(this.options, app, (text) => this.recordStderr(text))
+      : await spawnConnection(this.options, app, (text) => { if (current()) this.recordStderr(text) })
     if (lifecycle !== this.lifecycle || this.stopping) {
       await opened.close()
       throw new Error(`${this.options.label} ACP provider stopped while starting`)
     }
     this.opened = opened
     void opened.connection.closed.then(() => {
-      if (this.opened !== opened || this.stopping) return
-      for (const sessionId of this.sessions.keys()) { this.cancelPermissions(sessionId); this.finishChildren(sessionId, 'failed') }
-      for (const [sessionId, turnId] of [...this.activeTurns, ...this.agentTurns]) {
-        this.emit({ type: 'turn.failed', providerId: this.options.id, sessionId, turnId,
-          message: this.stderrTail.trim() || 'ACP agent connection closed', occurredAt: now() })
+      if (this.opened !== opened || !current()) return
+      if (this.interruptStart) {
+        this.interruptStart(new Error('ACP agent connection closed during initialization'))
+        return
       }
-      this.activeTurns.clear()
-      this.agentTurns.clear()
-      this.completions.clear()
-      this.sessions.clear()
-      this.children.clear()
-      this.opened = undefined
-      this.startPromise = undefined
-      this.setStatus('failed', this.stderrTail.trim() || 'ACP agent connection closed')
+      const message = this.stderrTail.trim() || 'ACP agent connection closed'
+      void this.disconnect('failed', message).catch(() => {})
+      this.setStatus('failed', message)
     })
 
-    let initialized: acp.InitializeResponse
     try {
-      initialized = await opened.connection.agent.request(acp.methods.agent.initialize, {
+      const initialized = await opened.connection.agent.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientCapabilities: { elicitation: { form: {} }, session: { compaction: {} }, _meta: childCapabilities },
         clientInfo: {
@@ -643,26 +713,23 @@ export class AcpProcessProvider implements AgentProvider {
         // Select the Cloud project identity before the worker can open or list a session.
         await opened.connection.agent.request(acp.methods.agent.authenticate, { methodId: 'agent-platform' })
       }
+      return initialized
     } catch (error) {
-      if (this.opened === opened) this.opened = undefined
-      await opened.close()
       throw this.options.id === 'gemini-vertex' ? this.sessionError(error) : error
     }
-    if (lifecycle !== this.lifecycle || this.stopping) {
-      if (this.opened === opened) this.opened = undefined
-      await opened.close()
-      throw new Error(`${this.options.label} ACP provider stopped while initializing`)
-    }
+  }
+
+  private ready(initialized: acp.InitializeResponse): void {
     this.initialized = initialized
     const advertised = initialized.agentCapabilities
     this.capabilities = {
       images: advertised?.promptCapabilities?.image === true,
       resources: true,
-      mcpServers: advertised?.mcpCapabilities !== undefined,
+      mcpServers: advertised?.mcpCapabilities != null,
       sessionHistory: advertised?.loadSession === true
-        || advertised?.sessionCapabilities?.list !== undefined
-        || advertised?.sessionCapabilities?.resume !== undefined,
-      sessionList: advertised?.sessionCapabilities?.list !== undefined,
+        || advertised?.sessionCapabilities?.list != null
+        || advertised?.sessionCapabilities?.resume != null,
+      sessionList: advertised?.sessionCapabilities?.list != null,
       sessionModes: false,
       steering: isRecord(initialized._meta?.steering) && initialized._meta.steering.supported === true,
       interruptSteering: true,
@@ -787,7 +854,13 @@ export class AcpProcessProvider implements AgentProvider {
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('Invalid agent configuration option')
     if (!usesLegacyGeminiCli(this.options) || !session.legacyConfig || (configId !== '__model' && configId !== GEMINI_REASONING_ID)) {
-      return this.configureOption(session, configId, value)
+      this.configuring.set(session, (this.configuring.get(session) ?? 0) + 1)
+      try { return await this.configureOption(session, configId, value) }
+      finally {
+        const count = this.configuring.get(session)! - 1
+        if (count) this.configuring.set(session, count)
+        else this.configuring.delete(session)
+      }
     }
     // Both controls use the same native model setter. Read the active model
     // only after the previous selection for this session has taken effect.
@@ -829,6 +902,7 @@ export class AcpProcessProvider implements AgentProvider {
         updated = configOptions(response)
       }
     } catch (error) {
+      if (this.missingWorker(error)) this.forgetSession(session)
       // The SDK wraps an agent's ordinary Error message in data.details.
       // Preserve the useful refusal instead of displaying only "Internal error".
       if (error instanceof acp.RequestError && error.code === -32603 && error.message === 'Internal error'
@@ -971,7 +1045,7 @@ export class AcpProcessProvider implements AgentProvider {
     const lifecycle = this.lifecycle
     const connection = this.connection()
     const response = await this.withSessionAuth(connection, () => connection.agent.request<acp.ListSessionsResponse>(acp.methods.agent.session.list, options))
-    if (lifecycle !== this.lifecycle || this.stopping) throw new Error('ACP provider stopped while listing sessions')
+    if (lifecycle !== this.lifecycle || this.stopping || connection.signal.aborted) throw new Error('ACP provider stopped while listing sessions')
     return {
       sessions: response.sessions.map((session) => ({ id: session.sessionId, cwd: session.cwd,
         ...(session.title ? { title: session.title } : {}), ...(session.updatedAt ? { updatedAt: session.updatedAt } : {}) })),
@@ -983,7 +1057,9 @@ export class AcpProcessProvider implements AgentProvider {
     if (!path.isAbsolute(options.cwd)) throw new Error('ACP session cwd must be absolute')
     await Promise.all([this.ensureStarted(), this.refreshGeminiModels()])
     const lifecycle = this.lifecycle
-    if (!this.initializeCapabilities()?.loadSession) {
+    const capabilities = this.initializeCapabilities()
+    let resume = options.hasTranscript === true && !!capabilities?.sessionCapabilities?.resume
+    if (!resume && !capabilities?.loadSession) {
       throw new Error(`${this.options.label} cannot resume saved sessions. Start a new chat to continue.`)
     }
     if (this.activeTurns.has(sessionId) || this.replayUpdates.has(sessionId)) throw new Error('ACP session is busy')
@@ -994,17 +1070,31 @@ export class AcpProcessProvider implements AgentProvider {
     this.replayUpdates.set(sessionId, updates)
     try {
       const connection = this.connection()
-      const response = await this.withSessionAuth(connection, () => connection.agent.request(acp.methods.agent.session.load, {
+      const params = {
         ...(Object.keys(context).length ? { _meta: claudeContextMeta(context) } : {}),
         sessionId, cwd: options.cwd, mcpServers: (options.mcpServers ?? []).map(mcpServer),
-      })).catch((error: unknown) => {
+        ...(options.additionalDirectories?.length ? { additionalDirectories: [...options.additionalDirectories] } : {}),
+      }
+      // A saved transcript needs only the worker state. Retry via load only
+      // when the peer explicitly denies support for its advertised method.
+      const response = await this.withSessionAuth(connection, async () => {
+        if (resume) {
+          try { return await connection.agent.request(acp.methods.agent.session.resume, params) }
+          catch (error) {
+            if (!(error instanceof acp.RequestError) || error.code !== -32601 || !capabilities?.loadSession) throw error
+            resume = false
+            updates.length = 0
+          }
+        }
+        return connection.agent.request(acp.methods.agent.session.load, params)
+      }).catch((error: unknown) => {
         if (this.options.id === 'gemini' && usesAntigravity(this.options) && error instanceof acp.RequestError
           && (error.code === -32002 || /unknown (session|conversation)|(session|conversation)\b.{0,100}\b(not found|does not exist)/i.test(error.message))) {
           throw new Error(`${error.message}. Alto retains the saved transcript. Start a new Gemini chat to continue with Antigravity if this session came from the previous Gemini CLI.`, { cause: error })
         }
         throw error
       })
-      if (lifecycle !== this.lifecycle || this.stopping) throw new Error('ACP provider stopped while loading the session')
+      if (lifecycle !== this.lifecycle || this.stopping || connection.signal.aborted) throw new Error('ACP provider stopped while loading the session')
       // A resumed Claude session may retain its original system prompt. Send
       // current context once with the next prompt even when append was supplied.
       const session: AcpSessionRecord = { context: {}, id: sessionId, providerId: this.options.id, cwd: options.cwd,
@@ -1013,17 +1103,17 @@ export class AcpProcessProvider implements AgentProvider {
       this.rememberConfig(session)
       this.replayUpdates.delete(sessionId)
       const base = { providerId: this.options.id, sessionId, occurredAt: now() }
-      this.emit({ ...base, type: 'session.replay', phase: 'started' })
+      if (!resume) this.emit({ ...base, type: 'session.replay', phase: 'started' })
       this.replaying.add(sessionId)
       try { for (const update of updates) this.acceptUpdate(update) }
       finally {
         this.replaying.delete(sessionId)
-        this.emit({ ...base, type: 'session.replay', phase: 'finished' })
+        if (!resume) this.emit({ ...base, type: 'session.replay', phase: 'finished' })
       }
       this.emit({ ...base, type: 'session.created', cwd: options.cwd })
       return { ...structuredClone(session), configOptions: this.offeredConfig(session) }
     } finally {
-      this.replayUpdates.delete(sessionId)
+      if (this.replayUpdates.get(sessionId) === updates) this.replayUpdates.delete(sessionId)
     }
   }
 

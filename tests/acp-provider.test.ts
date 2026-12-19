@@ -25,6 +25,102 @@ function completedEvent(events: AgentEvent[]): Promise<AgentEvent> {
 }
 
 describe('ACP process provider', () => {
+  it('shares one startup even if a status listener immediately requests a session', async () => {
+    const agent = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1 }))
+      .onRequest('session/new', () => ({ sessionId: 'first' }))
+    const openConnection = vi.fn(directConnection(agent))
+    const provider = new AcpProcessProvider({ id: 'gemini', label: 'Gemini', command: 'agy', openConnection })
+    let requested = false
+    let nested: ReturnType<typeof provider.createSession> | undefined
+    provider.subscribe(event => {
+      if (event.type === 'provider.status' && event.status === 'starting' && !requested) {
+        requested = true
+        nested = provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })
+      }
+    })
+    try {
+      await Promise.all([provider.warm(), provider.warm()])
+      await expect(nested).resolves.toMatchObject({ id: 'first' })
+      expect(openConnection).toHaveBeenCalledOnce()
+    } finally { await provider.stop() }
+  })
+
+  it('expires one stalled handshake for all waiters and lets an explicit retry start cleanly', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const close = vi.fn()
+    const silent = acp.agent().onRequest('initialize', () => new Promise<acp.InitializeResponse>(() => {}))
+    const working = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1 }))
+    const openConnection = vi.fn<AcpConnectionFactory>(client => {
+      const connection = client.connect(close.mock.calls.length ? working : silent)
+      return { connection, close: () => { close(); connection.close() } }
+    })
+    const provider = new AcpProcessProvider({ id: 'gemini', label: 'Gemini', command: 'agy', openConnection })
+    try {
+      const waiters = Promise.all([expect(provider.warm()).rejects.toThrow('timed out'),
+        expect(provider.createSession({ cwd: '/tmp', permissionMode: 'ask' })).rejects.toThrow('timed out')])
+      await vi.advanceTimersByTimeAsync(30_001)
+      await waiters
+      expect(provider.snapshot()).toMatchObject({ status: 'failed', activeSessionIds: [] })
+      expect(close).toHaveBeenCalledOnce()
+      expect(openConnection).toHaveBeenCalledOnce()
+      await provider.warm()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(openConnection).toHaveBeenCalledTimes(2)
+      expect(provider.snapshot().status).toBe('ready')
+    } finally { vi.useRealTimers(); await provider.stop() }
+  })
+
+  it('releases a transport that opens after stop without disturbing its replacement', async () => {
+    const lateClose = vi.fn()
+    const agent = acp.agent().onRequest('initialize', () => ({ protocolVersion: 1 }))
+    let finishOpening!: () => void
+    const openConnection = vi.fn<AcpConnectionFactory>(directConnection(agent))
+      .mockImplementationOnce(client => new Promise(resolve => {
+        const connection = client.connect(agent)
+        finishOpening = () => resolve({ connection, close: () => { lateClose(); connection.close() } })
+      }))
+    const provider = new AcpProcessProvider({ id: 'test', label: 'Test', openConnection })
+    try {
+      const stopped = expect(provider.warm()).rejects.toThrow('stopped')
+      await Promise.resolve()
+      await provider.stop()
+      await stopped
+      await provider.warm()
+      finishOpening()
+      await vi.waitFor(() => expect(lateClose).toHaveBeenCalledOnce())
+      expect(provider.snapshot().status).toBe('ready')
+    } finally { await provider.stop() }
+  })
+
+  it('releases an unexpected EOF and ignores a load response from the lost connection', async () => {
+    const init = { protocolVersion: 1, agentCapabilities: { loadSession: true } }
+    const close = vi.fn()
+    const healthy = acp.agent().onRequest('initialize', () => init).onRequest('session/load', () => ({}))
+    const provider = new AcpProcessProvider({ id: 'gemini', label: 'Gemini', command: 'agy', openConnection: client => {
+      if (close.mock.calls.length) return directConnection(healthy)(client)
+      let input!: ReadableStreamDefaultController<acp.AnyMessage>
+      const connection = client.connect({
+        readable: new ReadableStream<acp.AnyMessage>({ start(controller) { input = controller } }),
+        writable: new WritableStream<acp.AnyMessage>({ write(message) {
+          if (!('method' in message && 'id' in message)) return
+          input.enqueue({ jsonrpc: '2.0', id: message.id, result: message.method === 'initialize' ? init : {} })
+          if (message.method === 'session/load') input.close()
+        } }),
+      })
+      return { connection, close: () => { close(); connection.close() } }
+    } })
+    const events: AgentEvent[] = []
+    provider.subscribe(event => events.push(event))
+    const options = { cwd: '/tmp', permissionMode: 'ask' as const }
+    try {
+      await expect(provider.loadSession('saved', options)).rejects.toThrow()
+      expect(close).toHaveBeenCalledOnce()
+      expect(provider.snapshot()).toMatchObject({ status: 'failed', activeSessionIds: [] })
+      expect(events.some(event => event.type === 'session.created' || event.type === 'session.replay')).toBe(false)
+      await expect(provider.loadSession('saved', options)).resolves.toMatchObject({ id: 'saved' })
+    } finally { await provider.stop() }
+  })
+
   it('offers Claude model aliases before opening an agent connection', async () => {
     const openConnection = vi.fn<AcpConnectionFactory>()
     const provider = new AcpProcessProvider({ id: 'claude', label: 'Claude', command: 'unused', openConnection })
