@@ -53,6 +53,7 @@ const workspaceTabSwitcher: BrowserPlugin = (ctx) => {
   const threadStatus = new OptionalThreadStatusService(ctx)
   ctx.effect(() => () => threadStatus.dispose(), 'workspace-tab-switcher.status')
   const controller = new WorkspaceTabSwitcher(ctx.clientWorkspaceLayout, ctx.clientUi.overlays, storage)
+  ctx.provide('clientRecentTabs', controller)
   ctx.effect(() => controller.activate(), 'workspace-tab-switcher.lifecycle')
   ctx.effect(() => {
     const keyup = (event: KeyboardEvent): void => {
@@ -102,4 +103,5 @@ const workspaceTabSwitcher: BrowserPlugin = (ctx) => {
   ctx.clientUi.registerStyle(ctx, 'workspace-tab-switcher', String(styles))
 }
 workspaceTabSwitcher.inject = ['clientWorkspaceLayout', 'clientUi', 'clientHotkeys']
+workspaceTabSwitcher.provide = 'clientRecentTabs'
 export default workspaceTabSwitcher

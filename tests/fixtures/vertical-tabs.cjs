@@ -1279,6 +1279,12 @@ async function check() {
     assert.ok(swipe.reveal && swipe.reveal.left >= 80 && swipe.reveal.opacity === '1', 'The reveal control sits after the window buttons ' + JSON.stringify(swipe))
     assert.ok(swipe.headerPadding >= 115, 'The pane title clears the window buttons and reveal control ' + JSON.stringify(swipe))
     await capture('swipe-hidden')
+    await run('verticalTabs().setCollapsed(true)')
+    await settle()
+    await finishMotion()
+    assert.equal((await run('swipeState()')).width, 0, 'The compact Mac rail stays hidden')
+    await run('verticalTabs().setCollapsed(false)')
+    await settle()
     // A slow, short drag right springs back.
     for (const delta of [-8, -8, -8, -8, -8]) { await run('wheel(' + delta + ')'); await pause(30) }
     swipe = await run('swipeState()')

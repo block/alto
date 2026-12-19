@@ -663,7 +663,17 @@
                   "description": "Hides the side tab column with a two-finger swipe left on the trackpad and reveals it with a swipe right.",
                   "client": "plugins/vertical-tabs-swipe.client.ts",
                   "enabled": true,
-                  "config": {}
+                  "config": {},
+                  "children": [
+                    {
+                      "id": "vertical-tabs-recent",
+                      "name": "Recent Tabs Preview",
+                      "description": "When side tabs are hidden, click the previous tab in the title bar to return to it or hover to see four recent tabs.",
+                      "client": "plugins/vertical-tabs-recent.client.tsx",
+                      "enabled": true,
+                      "config": {}
+                    }
+                  ]
                 }
               ]
             },

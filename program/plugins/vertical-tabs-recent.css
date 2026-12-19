@@ -1,0 +1,121 @@
+/* Reserve one flex item immediately before the upper-right pane actions.
+   The actual control stays outside the pane so switching tabs never focuses
+   a background split or clips the menu to the title bar. */
+body:has(.rail-recents) .workspace-view:not([hidden]) .workspace-chat-pane:not(
+  .workspace-split-horizontal:not(.is-fullscreen-first) > .workspace-split-first *,
+  .workspace-split-vertical:not(.is-fullscreen-second) > .workspace-split-second *
+) {
+  anchor-name: --recents-pane;
+  & > .workspace-pane-header::before {
+    content: '';
+    order: 1;
+    flex: 0 1 auto;
+    width: clamp(96px, 23cqw, 184px);
+    min-width: 60px;
+    height: var(--control-compact);
+    anchor-name: --recents-slot;
+  }
+  & > .workspace-pane-header .workspace-pane-actions { order: 2; }
+  &.workspace-typed-pane:has(.alto-pane-header) > .workspace-pane-header::before { flex-shrink: 0; }
+
+  /* Native-style panes draw a separate toolbar underneath the actions. */
+  & .workspace-local-tabbar, & .alto-pane-toolbar {
+    --alto-pane-toolbar-end-padding: calc(160px + clamp(96px, 23cqw, 184px));
+    padding-inline-end: var(--alto-pane-toolbar-end-padding);
+  }
+  @container conversation-column (max-width: 480px) {
+    & > .workspace-pane-header::before { width: 60px; }
+    & > .workspace-pane-header, & .workspace-pane-actions, & .workspace-pane-action-group { gap: 2px; }
+    & .workspace-local-tabbar, & .alto-pane-toolbar { padding-inline-end: 192px; }
+  }
+}
+
+.rail-recents {
+  position: fixed;
+  z-index: 39;
+  top: anchor(--recents-slot top, 6px);
+  right: anchor(--recents-slot right, var(--space-3));
+  width: anchor-size(--recents-slot width, 164px);
+  container: recents-trigger / inline-size;
+  -webkit-app-region: no-drag;
+}
+
+.rail-recents-pill {
+  display: flex;
+  height: var(--control-compact);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-control-fill);
+  opacity: .76;
+  transition: opacity 140ms ease;
+}
+
+.rail-recents:is(:hover, :focus-within) .rail-recents-pill,
+.rail-recents-pill:has([aria-expanded=true]) { opacity: 1; }
+
+.rail-recents-pill button {
+  --alto-button-height: var(--control-compact);
+  --alto-button-background: transparent;
+  --alto-button-color: var(--ui-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0;
+  min-width: 0;
+  border: 0;
+  cursor: pointer;
+}
+.rail-recents-pill svg { flex: none; }
+.rail-recents-pill .rail-recents-back { flex: 1; padding-inline-start: var(--space-3); }
+.rail-recents-toggle { flex: 0 0 var(--control-compact); }
+@container recents-trigger (max-width: 94px) {
+  .rail-recents-pill .rail-recents-back { padding: 0; }
+  .rail-recents-back span { display: none; }
+}
+
+.rail-recents-flyout {
+  position: fixed;
+  top: anchor(--recents-slot bottom, 34px);
+  right: clamp(var(--space-3), anchor(--recents-slot right, var(--space-3)), anchor-size(--recents-pane width, 100vw) - 288px);
+  width: min(264px, anchor-size(--recents-pane width, 100vw) - 2 * var(--space-3));
+  padding-top: var(--space-2);
+  -webkit-app-region: no-drag;
+}
+
+.rail-recents-panel {
+  max-height: calc(100dvh - 2 * var(--control-default));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--ui-panel-inset);
+  --ui-panel-radius: var(--radius-panel);
+  --ui-panel-shadow: var(--shadow-soft);
+  --ui-surface: color-mix(in srgb, var(--panel-solid) 68%, var(--canvas));
+}
+.rail-recents-label {
+  margin: var(--space-1) var(--ui-row-inline-padding) var(--space-2);
+  color: var(--muted);
+  font-weight: var(--ui-weight);
+}
+
+.rail-recents-panel button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--ui-row-min-height);
+  padding: var(--ui-row-block-padding) var(--ui-row-inline-padding);
+  gap: var(--ui-row-gap);
+  cursor: pointer;
+}
+
+.rail-recents-icon { display: grid; flex: none; color: var(--ui-text-secondary); }
+.rail-recents-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-recents-pill { transition: none; }
+}

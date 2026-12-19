@@ -9,6 +9,12 @@ export interface TabSwitcherSnapshot {
   selectedId?: string
 }
 
+declare module 'cordis' {
+  interface Context {
+    clientRecentTabs: Pick<WorkspaceTabSwitcher, 'subscribe' | 'snapshot' | 'commit'>
+  }
+}
+
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>
 
 export class WorkspaceTabSwitcher {
@@ -133,6 +139,7 @@ export class WorkspaceTabSwitcher {
       && tabs.every((tab, index) => {
         const previous = this.state.tabs[index]!
         return tab.id === previous.id && tab.title === previous.title && tab.active === previous.active
+          && tab.paneKinds?.join('\0') === previous.paneKinds?.join('\0')
           && tab.threadIds.join('\0') === previous.threadIds.join('\0')
       })) return
     this.state = { tabs, ...(this.selectedId ? { selectedId: this.selectedId } : {}) }

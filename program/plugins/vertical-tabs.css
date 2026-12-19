@@ -120,7 +120,7 @@ html[data-desktop-platform='darwin'] .vertical-tab-rail.is-collapsed .vertical-t
 }
 
 /* Collapsed on macOS, the window buttons get their own row and set the rail's width. */
-html[data-desktop-platform='darwin'] .vertical-tab-rail.is-collapsed { width: var(--vertical-tab-window-controls); }
+html[data-desktop-platform='darwin'] .vertical-tab-rail.is-collapsed:not(.is-hidden) { width: var(--vertical-tab-window-controls); }
 html[data-desktop-platform='darwin'] .vertical-tab-rail.is-collapsed .vertical-tab-rail-header {
   padding-block-start: var(--vertical-tab-titlebar-height);
 }
