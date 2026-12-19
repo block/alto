@@ -1,9 +1,11 @@
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { clientStyles, type ClientHostService } from '../../src/client/plugin-api.js'
 import { errorMessage, type ThreadHistoryPage, type ThreadMessage, type ThreadTrace } from '../../src/shared/protocol.js'
 import { resolveMarkdownCodeBlock, type ClientMarkdownService, type MarkdownCodeBlockProps } from './markdown-api.js'
 import { MarkdownContent, MarkdownMathProvider } from './ui/markdown.js'
+import { ActivityDetails } from './ui/activity-details.js'
+import { toolActivityTitle } from './ui/activity-presentation.js'
 import { ORCHESTRATOR_OPEN, taskActive, type AgentTask } from './orchestrator-api.js'
 
 export function mergeAgentHistory(older: ThreadMessage[], newer: ThreadMessage[]): ThreadMessage[] {
@@ -11,12 +13,22 @@ export function mergeAgentHistory(older: ThreadMessage[], newer: ThreadMessage[]
   for (const message of newer) messages.set(message.id, message)
   return [...messages.values()]
 }
+function HistoryTrace({ trace }: { trace: ThreadTrace }): ReactNode {
+  const [open, setOpen] = useState(false)
+  const tool = trace.kind === 'command' || trace.kind === 'tool'
+  const title = tool ? toolActivityTitle(trace.title) : trace.title
+  if (!/\S/.test(trace.text)) return <div className="agent-history-note">{title}</div>
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary><span>{title}</span><ChevronRight size={14} aria-hidden="true" /></summary>
+    {trace.kind === 'command' || trace.kind === 'tool'
+      ? open && <ActivityDetails kind={trace.kind} content={trace.text} />
+      : <p>{trace.text}</p>}
+  </details>
+}
+
 function Traces({ traces }: { traces: ThreadTrace[] | undefined }): ReactNode {
   if (!traces?.length) return null
-  const entries = traces.map((trace) => <details key={trace.id}>
-    <summary>{trace.title}</summary>
-    {trace.kind === 'reasoning' ? <p>{trace.text}</p> : <pre>{trace.text}</pre>}
-  </details>)
+  const entries = traces.map((trace) => <HistoryTrace trace={trace} key={trace.id} />)
   if (traces.length === 1) return <div className="agent-history-traces">{entries}</div>
   const tools = traces.filter((trace) => trace.kind === 'tool' || trace.kind === 'command').length
   const thinking = traces.filter((trace) => trace.kind === 'reasoning').length
@@ -27,7 +39,7 @@ function Traces({ traces }: { traces: ThreadTrace[] | undefined }): ReactNode {
     updates && `${updates} ${updates === 1 ? 'update' : 'updates'}`,
   ].filter(Boolean).join(' · ')
   return <div className="agent-history-traces"><details className="agent-history-trace-group">
-    <summary title={label}><span>{label}</span></summary>
+    <summary title={label}><span>{label}</span><ChevronRight size={14} aria-hidden="true" /></summary>
     <div className="agent-history-trace-items">{entries}</div>
   </details></div>
 }

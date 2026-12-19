@@ -777,7 +777,10 @@ html[data-alto-motion='expressive'] {
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(
     .activity-turn-summary svg,
-    .activity-tool-group-summary svg:last-child,
+    .activity-tool-group-summary > .lucide-chevron-right,
+    .activity-tool-heading > .lucide-chevron-right,
+    .agent-history-traces summary > svg,
+    .approval-body summary > svg,
     .file-change-chevron,
     .plugin-disclosure svg,
     .agent-task-chevron

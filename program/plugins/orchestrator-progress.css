@@ -23,28 +23,31 @@
 .turn-subagents-popover {
   position: absolute; z-index: 1; bottom: calc(100% + var(--space-2)); left: 50%;
   width: min(calc(var(--control-button) * 9), calc(100vw - var(--space-3) * 2));
-  max-height: min(var(--subagents-max-height, 50dvh), calc(var(--control-button) * 9));
+  max-width: calc(100cqw - var(--space-3) * 2);
+  /* Keep the close button and one row usable even above a tall composer. */
+  --subagents-min-height: calc(var(--control-button) * 3);
+  max-height: clamp(var(--subagents-min-height), var(--subagents-max-height, 50dvh), calc(var(--control-button) * 9));
   display: flex; flex-direction: column; overflow: hidden;
   padding: var(--space-2);
-  transform: translateX(calc(-50% + var(--subagents-shift, 0px)));
+  transform: translate(calc(-50% + var(--subagents-shift, 0px)), max(0px, var(--subagents-min-height) - var(--subagents-max-height, 50dvh)));
 }
-.turn-subagents-popover header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; padding: 0 var(--space-2) var(--space-1); color: var(--ui-text-secondary); font-size: var(--ui-size); }
+.turn-subagents-popover header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; padding: 0 var(--space-2) var(--space-1); font-weight: var(--ui-weight); }
 .turn-subagents-popover header .alto-icon-button { --alto-icon-button-size: var(--control-compact); }
-.turn-subagents-count { margin-left: var(--space-2); font-variant-numeric: tabular-nums; }
+.turn-subagents-count { margin-left: var(--space-2); color: var(--ui-text-secondary); font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
 .turn-subagents-list { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .turn-subagents-popover .turn-subagent-row {
   width: 100%; min-height: var(--control-button); display: flex; align-items: center; gap: var(--space-2);
   padding: var(--space-2); text-align: left;
 }
-.turn-subagent-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.turn-subagent-status { color: var(--ui-text-secondary); font-size: var(--ui-size); white-space: nowrap; }
+.turn-subagent-name { min-width: 0; flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.turn-subagent-status { color: var(--ui-text-secondary); font-size: var(--type-supporting); white-space: nowrap; }
 .turn-subagent-row svg { color: var(--ui-text-secondary); flex: 0 0 auto; }
 .turn-subagents-notice { margin: var(--space-2); color: var(--ui-text-secondary); font-size: var(--ui-size); }
 
 /* The three affordances share a pill, but only one owns its popup at a time. */
 .turn-progress-control:has(.turn-subagents-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) .turn-progress-details,
 .turn-progress-control:has(.turn-subagents-trigger[aria-expanded="true"]) .turn-progress-file-details {
-  visibility: hidden; opacity: 0; pointer-events: none;
+  display: none;
 }
 @keyframes subagent-dot-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .turn-subagent-dot { animation: none; } }

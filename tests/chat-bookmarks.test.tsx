@@ -12,7 +12,7 @@ import { ChatBookmarksStore } from '../program/plugins/chat-bookmarks-model.js'
 import chatBookmarksPlugin, { ChatBookmarksClientService } from '../program/plugins/chat-bookmarks.client.js'
 import { searchClosedBookmarks } from '../program/plugins/search.client.js'
 import type { ClientHostService } from '../src/client/plugin-api.js'
-import type { ThreadSummary } from '../src/shared/protocol.js'
+import type { JsonValue, ThreadSummary } from '../src/shared/protocol.js'
 import type { WorkspaceTabAction, WorkspaceTabTarget } from '../program/plugins/workspace-layout-api.js'
 import type { WorkspaceView } from '../program/plugins/workspace-layout-state.js'
 
@@ -129,6 +129,10 @@ describe('ChatBookmarksClientService & tab actions', () => {
     return {
       host: host as unknown as ClientHostService,
       calls,
+      publish(next = state) {
+        state = next
+        for (const listener of listeners) listener()
+      },
       failNext(message: string) { nextReject = new Error(message) },
     }
   }
@@ -146,6 +150,65 @@ describe('ChatBookmarksClientService & tab actions', () => {
     failNext('Disk full')
     await expect(service.setBookmarked(chat, false)).rejects.toThrow('Disk full')
     expect(service.isBookmarked('t1')).toBe(true)
+    service.dispose()
+  })
+
+  it('skips unchanged bookmark data during streaming and accepts refreshed workspace metadata', () => {
+    const saved = thread('saved')
+    const read = vi.fn(() => saved)
+    const { host, publish } = mockHost([{ get thread() { return read() }, bookmarkedAt: 42 }])
+    const service = new ChatBookmarksClientService(host)
+    const snapshot = service.snapshot()
+    read.mockClear()
+    publish()
+    publish()
+    expect(read).not.toHaveBeenCalled()
+    expect(service.snapshot()).toBe(snapshot)
+    publish([{ thread: { ...saved, cwd: '/repo/another-worktree' }, bookmarkedAt: 42 }])
+    expect(service.snapshot().bookmarks[0]?.thread.cwd).toBe('/repo/another-worktree')
+    service.dispose()
+  })
+
+  it('keeps a rapid unbookmark visible while the earlier save is acknowledged', async () => {
+    const { host, publish } = mockHost()
+    const service = new ChatBookmarksClientService(host)
+    const saved = thread('saved')
+    const entry = { thread: saved, bookmarkedAt: 42 }
+    let savedResponse!: () => void
+    let removedResponse!: () => void
+    vi.mocked(host.call)
+      .mockImplementationOnce(() => new Promise(resolve => { savedResponse = () => resolve({ bookmarks: [entry] } as unknown as JsonValue) }))
+      .mockImplementationOnce(() => new Promise(resolve => { removedResponse = () => resolve({ bookmarks: [] }) }))
+    const saving = service.setBookmarked(saved, true)
+    const removing = service.setBookmarked(saved, false)
+    publish([entry])
+    savedResponse()
+    await saving
+    expect(service.isBookmarked(saved.id)).toBe(false)
+    removedResponse()
+    await removing
+    expect(service.isBookmarked(saved.id)).toBe(false)
+    publish([])
+    expect(service.isBookmarked(saved.id)).toBe(false)
+    service.dispose()
+  })
+
+  it('does not restore another chat from an older save response', async () => {
+    const saved = thread('saved')
+    const other = thread('other')
+    const { host, publish } = mockHost([{ thread: other, bookmarkedAt: 40 }])
+    const service = new ChatBookmarksClientService(host)
+    let finish!: () => void
+    vi.mocked(host.call).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ bookmarks: [
+        { thread: saved, bookmarkedAt: 42 }, { thread: other, bookmarkedAt: 40 },
+      ] } as unknown as JsonValue)
+    }))
+    const saving = service.setBookmarked(saved, true)
+    publish([])
+    finish()
+    await saving
+    expect(service.snapshot().bookmarks.map(entry => entry.thread.id)).toEqual(['saved'])
     service.dispose()
   })
 

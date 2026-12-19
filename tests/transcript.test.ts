@@ -16,6 +16,55 @@ function reduce(events: NonNullable<ReturnType<typeof activityFrom>>[]): Activit
 }
 
 describe('canonical transcript reducer', () => {
+  it('does not duplicate the invocation as output when history flattens a silent command', () => {
+    const scope = { threadId: 'repo', turnId: 'first' }
+    const command = 'git diff --check'
+    const item = { type: 'commandExecution', id: 'cmd', command }
+    const replay = (aggregatedOutput: string | null) => activitiesFromThread({
+      summary: { id: 'repo', title: 'Repo', preview: '', cwd: '/tmp', createdAt: 1, updatedAt: 2 },
+      messages: [{
+        id: 'reply', role: 'agent', text: 'Done',
+        tracesBefore: [{ id: 'repo:first:cmd', kind: 'command', title: 'Ran a command', text: command }],
+      }],
+    }, [{
+      type: 'codex.notification', payload: { method: 'item/completed', params: { ...scope, item: { ...item, aggregatedOutput } } },
+    }])[0]
+    for (const empty of ['', '  \n', null]) expect(replay(empty)).toMatchObject({ command, content: '' })
+    expect(replay(command)).toMatchObject({ command, content: command })
+  })
+
+  it('keeps a command separate from streamed, settled and replayed output', () => {
+    const item = { type: 'commandExecution', id: 'cmd', command: 'git status' }
+    const scope = { threadId: 'repo', turnId: 'first' }
+    const started = activityFrom({ method: 'item/started', params: { ...scope, item } })!
+    const delta = activityFrom({
+      method: 'item/commandExecution/outputDelta',
+      params: { ...scope, itemId: item.id, delta: 'partial\n' },
+    })!
+    const event = {
+      type: 'codex.notification' as const,
+      payload: { method: 'item/completed', params: { ...scope, item: { ...item, aggregatedOutput: 'clean\n' } } },
+    }
+    expect(reduce([started, delta])[0]).toMatchObject({ command: 'git status', content: 'partial\n' })
+    expect(reduce([started, delta, activityFrom(event.payload)!])[0]).toMatchObject({
+      command: 'git status', content: 'clean\n',
+    })
+    expect(reduce([started, delta, activityFrom({
+      method: 'item/completed', params: { ...scope, item: { ...item, aggregatedOutput: null } },
+    })!])[0]?.content).toBe('partial\n')
+    const replay = activitiesFromThread({
+      summary: { id: 'repo', title: 'Repo', preview: '', cwd: '/tmp', createdAt: 1, updatedAt: 2 },
+      messages: [{
+        id: 'reply', role: 'agent', text: 'Done',
+        tracesBefore: ['first', 'second'].map((id) => ({
+          id: `repo:${id}:cmd`, kind: 'command', title: 'Ran a command', text: 'clean\n',
+        })),
+      }],
+    }, [event])
+    expect(replay[0]).toMatchObject({ command: 'git status', content: 'clean\n' })
+    expect(replay[1]?.command).toBeUndefined()
+  })
+
   const userEvent = (id: string, turnId = 'turn-1', text = 'Again') => activityFrom({
     method: 'item/completed', params: { threadId: 'thread-1', turnId,
       item: { id, type: 'userMessage', content: [{ type: 'text', text }] },

@@ -1682,7 +1682,7 @@ describe('message markdown', () => {
       timestamp: '',
     }, ...work]} />)
 
-    expect(html).toContain('Used cordis')
+    expect(html).toContain('Used Cordis')
     expect(html).toContain('Searched files')
     expect(html).toContain('used the browser')
     expect(html).toContain('aria-expanded="false"')

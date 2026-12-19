@@ -29,8 +29,8 @@ import type {
   ClientSessionService,
   ClientSessionSnapshot,
 } from './session-api.js'
+import { activityFrom } from './ui/activity-presentation.js'
 import {
-  activityFrom,
   completeLatestTurn,
   mergeActivity,
 } from './ui/activity-model.js'

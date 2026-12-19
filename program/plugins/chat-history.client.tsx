@@ -1,5 +1,5 @@
 import { ArrowRight, Bookmark, History, RefreshCw, Search, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { clientStyles, type BrowserPlugin, type ClientHostService } from '../../src/client/plugin-api.js'
 import { WORKSPACE_HISTORY_STATE, type NamedConversation } from './workspace-history-api.js'
@@ -17,6 +17,7 @@ import { OptionalThreadStatusService, threadWorkStatus, type ClientThreadStatusS
 import type { ClientWorkspaceLayoutService, WorkspacePaneKindProps } from './workspace-layout-api.js'
 import { uiStyles } from './ui/appearance.js'
 import { threadHistoryTitle } from './ui/history.js'
+import { navigateButtonMenu } from './ui/menu-navigation.js'
 import { ThreadStatusIndicator } from './ui/thread-status.js'
 import { useStoreSelector } from './ui/store-selector.js'
 import styles from './chat-history.css'
@@ -90,7 +91,7 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
   const [filter, setFilter] = useState<'all' | 'bookmarked'>('all')
   const [query, setQuery] = useState('')
   const [messageSearch, setMessageSearch] = useState<MessageSearch | null>(null)
-  const [menu, setMenu] = useState<{ thread: ThreadSummary; x: number; y: number }>()
+  const [menu, setMenu] = useState<{ thread: ThreadSummary; trigger: HTMLButtonElement; x: number; y: number }>()
   const menuRef = useRef<HTMLDivElement>(null)
   const searchRequest = useRef(0)
   const search = useRef<HTMLInputElement>(null)
@@ -124,23 +125,37 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
 
   useEffect(() => () => { searchRequest.current++ }, [])
 
+  const menuStatus = menu && (threadWorkStatus(statuses, menu.thread.id) ?? (menu.thread.status?.type === 'active' ? 'running' : undefined))
+  const menuCanToggleRead = menuStatus !== 'running' && menuStatus !== 'blocked'
+  useLayoutEffect(() => {
+    if (!menu) return
+    const panel = menuRef.current
+    if (!visible || !panel || !menu.trigger.isConnected || (!bookmarksAvailable && !menuCanToggleRead)) {
+      setMenu(undefined)
+      return
+    }
+    // Measure the final box, independent of the popover's entrance transform.
+    const place = (cursor: number, size: number, viewport: number) =>
+      Math.max(8, Math.min(cursor + size + 8 <= viewport ? cursor : cursor - size, viewport - size - 8))
+    panel.style.left = place(menu.x, panel.offsetWidth, window.innerWidth) + 'px'
+    panel.style.top = place(menu.y, panel.offsetHeight, window.innerHeight) + 'px'
+    if (!panel.contains(document.activeElement)) panel.querySelector('button')?.focus({ preventScroll: true })
+  }, [menu, visible, matches, bookmarksAvailable, menuCanToggleRead])
+
   useEffect(() => {
     if (!menu) return
     const dismiss = (event: PointerEvent): void => {
       if (!menuRef.current?.contains(event.target as Node)) setMenu(undefined)
     }
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setMenu(undefined)
-    }
     const close = (): void => setMenu(undefined)
     window.addEventListener('pointerdown', dismiss)
-    window.addEventListener('keydown', escape)
+    window.addEventListener('blur', close)
     window.addEventListener('resize', close)
     const scroller = scroll.current
     scroller?.addEventListener('scroll', close, { passive: true })
     return () => {
       window.removeEventListener('pointerdown', dismiss)
-      window.removeEventListener('keydown', escape)
+      window.removeEventListener('blur', close)
       window.removeEventListener('resize', close)
       scroller?.removeEventListener('scroll', close)
     }
@@ -271,6 +286,7 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
           <ul>
             {group.threads.map((thread) => {
               const title = threadHistoryTitle(thread)
+              const aliases = searching ? tabTitles.get(thread.id)?.filter(alias => alias !== title).join(' · ') : undefined
               const timestamp = threadRecencyAt(thread)
               const date = new Date(timestamp * 1000)
               const validDate = timestamp > 0 && Number.isFinite(date.getTime())
@@ -287,14 +303,22 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
                   onContextMenu={(event) => {
                     if (!bookmarksAvailable && !canToggleRead) return
                     event.preventDefault()
-                    setMenu({ thread, x: event.clientX, y: event.clientY })
+                    setMenu({ thread, trigger: event.currentTarget, x: event.clientX, y: event.clientY })
+                  }}
+                  onKeyDown={(event) => {
+                    if (!bookmarksAvailable && !canToggleRead) return
+                    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    setMenu({ thread, trigger: event.currentTarget, x: rect.left, y: rect.bottom })
                   }}
                   title={title}
                   aria-label={'Open chat: ' + title}
                 >
                   <span className="chat-history-row-content">
                     <span className="chat-history-row-title">{title}</span>
-                    {searching && tabTitles.has(thread.id) && <span className="chat-history-row-tab">Tab: {tabTitles.get(thread.id)!.join(' · ')}</span>}
+                    {aliases && <span className="chat-history-row-tab" title={aliases}>Tab: {aliases}</span>}
                     {messageSearch?.snippets[thread.id] && <span className="chat-history-row-snippet">{messageSearch.snippets[thread.id]}</span>}
                     <span className="chat-history-row-detail" title={[workspace, provider, thread.gitInfo?.branch].filter(Boolean).join(' · ')}>
                       <span>{workspace}</span>{provider && <><span aria-hidden="true">·</span><span>{provider}</span></>}{thread.gitInfo?.branch && <><span aria-hidden="true">·</span><span>{thread.gitInfo.branch}</span></>}
@@ -319,7 +343,7 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
             : !state.threads.length && !searching ? <span>No chats yet.</span>
             : activeFilter === 'all' && state.nextCursor ? <button className={clientStyles.button} type="button" onClick={() => { void store.load() }}>Load older chats</button>
             : searching ? (!matches.length && !messageSearch?.loading && !messageSearch?.error
-              ? <span>{messageSearch ? (activeFilter === 'bookmarked' ? 'No bookmarked chats match your search.' : 'No chats match your search.') : 'No chat or tab matches. Press Enter to search messages.'}</span> : null)
+              ? <span>{messageSearch ? (activeFilter === 'bookmarked' ? 'No bookmarked chats match your search.' : 'No chats match your search.') : 'No chat or tab matches.'}</span> : null)
             : activeFilter === 'bookmarked' ? null
             : <span>Beginning of your history</span>}
           {messageSearch?.nextCursor && !messageSearch.error && <button className={clientStyles.button} type="button"
@@ -327,52 +351,44 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
         </div>
       </div>
     </div>
-    {menu && typeof document !== 'undefined' && (() => {
-      const workStatus = threadWorkStatus(statuses, menu.thread.id) ?? (menu.thread.status?.type === 'active' ? 'running' : undefined)
-      const canToggleRead = workStatus !== 'running' && workStatus !== 'blocked'
-      const unread = workStatus === 'finished' || workStatus === 'failed'
+    {menu && visible && typeof document !== 'undefined' && (() => {
+      const unread = menuStatus === 'finished' || menuStatus === 'failed'
       const bookmarked = bookmarkedIds.has(menu.thread.id)
-      const itemCount = (bookmarksAvailable ? 1 : 0) + (canToggleRead ? 1 : 0)
-      const left = Math.max(8, Math.min(menu.x, window.innerWidth - 196))
-      const top = Math.max(8, Math.min(menu.y, window.innerHeight - (itemCount * 36 + 16)))
       return createPortal(
         <div
           ref={menuRef}
           className={clientStyles.floatingPanel + ' chat-history-context-menu'}
           role="menu"
           aria-label="Chat options"
-          style={{ left, top }}
           onContextMenu={(event) => event.preventDefault()}
-          onKeyDown={(event) => {
-            const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
-            const direction = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
-            if (direction && items.length) {
-              event.preventDefault()
-              const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
-              items[(currentIndex + direction + items.length) % items.length]?.focus()
-            }
-          }}
+          onKeyDown={event => navigateButtonMenu(event, menu.trigger, () => setMenu(undefined))}
         >
           {bookmarksAvailable && (
             <button
               type="button"
               role="menuitem"
-              autoFocus
               onClick={() => {
                 const title = tabTitles.get(menu.thread.id)?.at(-1)
-                void bookmarks?.setBookmarked(menu.thread, !bookmarked, title).catch(() => undefined)
+                if (bookmarked && activeFilter === 'bookmarked') {
+                  const rows = [...(scroll.current?.querySelectorAll<HTMLButtonElement>('.chat-history-row') ?? [])]
+                  const index = rows.indexOf(menu.trigger)
+                  const target = rows[index + 1] ?? rows[index - 1] ?? scroll.current?.querySelector<HTMLButtonElement>('.chat-history-filter[aria-pressed="true"]')
+                  target?.focus({ preventScroll: true })
+                } else menu.trigger.focus({ preventScroll: true })
+                setOpenError('')
+                void bookmarks?.setBookmarked(menu.thread, !bookmarked, title).catch(error => setOpenError(errorMessage(error)))
                 setMenu(undefined)
               }}
             >
               {bookmarked ? 'Remove bookmark' : 'Bookmark'}
             </button>
           )}
-          {canToggleRead && (
+          {menuCanToggleRead && (
             <button
               type="button"
               role="menuitem"
-              autoFocus={!bookmarksAvailable}
               onClick={() => {
+                menu.trigger.focus({ preventScroll: true })
                 if (unread) status.acknowledge(menu.thread.id)
                 else status.markUnread?.(menu.thread.id)
                 setMenu(undefined)

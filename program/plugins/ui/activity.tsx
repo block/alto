@@ -2,19 +2,18 @@ import { isAgentChatId } from '../agent-chats-api.js'
 import { parseSourceEditPrompt, sourceEditRequestLabel } from '../source-edit-presentation.js'
 import {
   Activity,
+  Blocks,
   BookOpen,
-  Braces,
-  Check,
-  ChevronDown,
   ChevronRight,
-  Copy,
   FileDiff,
   FileText,
+  Globe,
+  ImageIcon,
+  ListTree,
   Pencil,
   Search,
-  Sparkles,
   TerminalSquare,
-  User,
+  Users,
   Wrench,
 } from 'lucide-react'
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
@@ -24,6 +23,8 @@ import { withAsyncQuestionAnswers } from './async-question-model.js'
 import { AsyncQuestionRequest } from './async-question.js'
 import { ImageLightbox } from './image-lightbox.js'
 import type { TurnIntervention } from './turn-intervention.js'
+import { ActivityDetails, MessageCopyButton } from './activity-details.js'
+import { toolActivityTitle, toolGroupLabel, type ActivityItem } from './activity-presentation.js'
 import { MessageMarkdown } from './markdown.js'
 import { WorkingShimmer, WorkingShimmerContext } from './working-shimmer.js'
 import type { MarkdownCodeBlockProps } from '../markdown-api.js'
@@ -31,13 +32,11 @@ import type {
   FileReviewActionProps,
 } from '../chat-surfaces-api.js'
 import type { ClientSessionService } from '../session-api.js'
-import {
-  type ActivityItem,
-  type FileChangeEntry,
-} from './transcript.js'
-export type { ActivityItem, FileChangeEntry } from './transcript.js'
+import type { FileChangeEntry } from './transcript.js'
+export type { FileChangeEntry } from './transcript.js'
+export { activityFrom, type ActivityItem } from './activity-presentation.js'
 import { summarizeFileChanges } from './activity-model.js'
-export { activityFrom, completeLatestTurn, fileChanges, mergeActivity, summarizeFileChanges, type FileChangeSummary } from './activity-model.js'
+export { completeLatestTurn, fileChanges, mergeActivity, summarizeFileChanges, type FileChangeSummary } from './activity-model.js'
 
 export const ACTIVITY_REVEAL_EVENT = 'cordis:activity-reveal'
 export const INITIAL_VISIBLE_TURNS = 24
@@ -553,16 +552,56 @@ export function groupToolActivities(
   return entries
 }
 
-function icon(kind: ActivityItem['kind']): ReactNode {
-  switch (kind) {
-    case 'user': return <User size={15} />
-    case 'agent': return <Sparkles size={15} />
-    case 'reasoning': return <Braces size={15} />
-    case 'command': return <TerminalSquare size={15} />
-    case 'file': return <FileDiff size={15} />
-    case 'tool': return <Wrench size={15} />
-    case 'status': return <Activity size={15} />
-  }
+function toolIcon(title: string, command: boolean) {
+  if (/^Searched the web|^Used the browser/i.test(title)) return Globe
+  if (/^Search/i.test(title)) return Search
+  if (/^Edit/i.test(title)) return Pencil
+  if (/^Read/i.test(title)) return BookOpen
+  if (/^Viewed an image/i.test(title)) return ImageIcon
+  if (command || title === 'Ran a command' || title === 'Ran JavaScript') return TerminalSquare
+  if (title === 'Used Cordis') return Blocks
+  if (/\bsubagents?\b|^Agent coordination/i.test(title)) return Users
+  return Wrench
+}
+
+function hasToolDetails(item: ActivityItem): boolean {
+  return Boolean(item.command || /\S/.test(item.content) || item.images?.length || item.attachments?.length)
+}
+
+function ToolHeading({
+  label, item, group = false, preview, active, expanded, onToggle,
+}: {
+  label: string
+  item?: ActivityItem | undefined
+  group?: boolean
+  preview?: string | undefined
+  active: boolean
+  expanded: boolean
+  onToggle?: (() => void) | undefined
+}): ReactNode {
+  const Icon = item ? toolIcon(label, item.kind === 'command') : ListTree
+  const title = preview ?? (label.length > 28 ? label : undefined)
+  const className = group ? 'activity-tool-group-summary activity-working-trace' : 'activity-tool-heading'
+  const labelClass = group ? `activity-tool-group-label${active ? ' activity-active-trace' : ''}` : 'activity-title'
+  const status = item?.status
+  const children = (
+    <>
+      <Icon size={14} aria-hidden="true" />
+      <WorkingShimmer className={labelClass} active={active}>{label}</WorkingShimmer>
+      {status === 'failed' || status === 'error'
+        ? <span className="activity-tool-failure">Failed</span>
+        : status === 'cancelled' || status === 'canceled' || status === 'interrupted'
+          ? <span className="activity-tool-stopped">Stopped</span>
+          : null}
+      {onToggle && <ChevronRight className={expanded ? 'rotated' : ''} size={14} aria-hidden="true" />}
+      {!expanded && preview && <span className="activity-tool-preview">{preview}</span>}
+    </>
+  )
+  return onToggle ? (
+    <button className={className} type="button" title={title} aria-expanded={expanded} onClick={onToggle}>
+      {children}
+    </button>
+  ) : <div className={className} title={title}>{children}</div>
 }
 
 function ChangeCount({ additions, deletions }: { additions: number; deletions: number }): ReactNode {
@@ -696,68 +735,6 @@ export function DiffView({
   )
 }
 
-async function writeMessageToClipboard(content: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(content)
-    return
-  } catch {
-    // Chromium can deny the async clipboard API in embedded or controlled
-    // views. Keep the click useful by falling back to the legacy user-gesture
-    // path, which does not require a separate permission grant.
-  }
-
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-  const textarea = document.createElement('textarea')
-  textarea.value = content
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.inset = '-10000px auto auto -10000px'
-  document.body.append(textarea)
-  textarea.select()
-  const copied = document.execCommand('copy')
-  textarea.remove()
-  active?.focus()
-  if (!copied) throw new Error('Clipboard write was rejected')
-}
-
-function MessageCopyButton({
-  content,
-  subject,
-}: {
-  content: string
-  subject: 'prompt' | 'reply'
-}): ReactNode {
-  const [copied, setCopied] = useState(false)
-  const copiedTimer = useRef<number | undefined>(undefined)
-
-  useEffect(() => () => {
-    if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current)
-  }, [])
-
-  const copy = async (): Promise<void> => {
-    try {
-      await writeMessageToClipboard(content)
-      setCopied(true)
-      if (copiedTimer.current !== undefined) window.clearTimeout(copiedTimer.current)
-      copiedTimer.current = window.setTimeout(() => setCopied(false), 1_500)
-    } catch {
-      setCopied(false)
-    }
-  }
-
-  return (
-    <button
-      className={`activity-message-copy${copied ? ' is-copied' : ''}`}
-      type="button"
-      title={copied ? 'Copied' : `Copy ${subject}`}
-      aria-label={copied ? `Copied ${subject}` : `Copy ${subject}`}
-      onClick={() => void copy()}
-    >
-      {copied ? <Check size={14} /> : <Copy size={14} />}
-    </button>
-  )
-}
-
 const MemoizedMessageMarkdown = memo(MessageMarkdown)
 
 function blockHasMarkdownHeader(source: string): boolean {
@@ -837,7 +814,9 @@ export function ActivityCard({
   markdown = true,
   showMeta = true,
   compact = false,
+  singleTool = false,
   copyMessage = true,
+  questionWorking = false,
   activeTrace = false,
   codeBlock,
   reviewAction,
@@ -849,7 +828,9 @@ export function ActivityCard({
   markdown?: boolean
   showMeta?: boolean
   compact?: boolean
+  singleTool?: boolean
   copyMessage?: boolean
+  questionWorking?: boolean
   activeTrace?: boolean
   codeBlock?: import('react').ComponentType<MarkdownCodeBlockProps> | undefined
   reviewAction?: ComponentType<FileReviewActionProps> | undefined
@@ -857,17 +838,14 @@ export function ActivityCard({
   onOpenImage?: ((images: readonly ChatImage[], index: number, trigger: HTMLElement) => void) | undefined
   visible?: boolean
 }): ReactNode {
-  const [expanded, setExpanded] = useState(
-    item.kind === 'user'
-      || item.kind === 'agent'
-      || item.kind === 'reasoning'
-      || item.kind === 'file'
-      || item.kind === 'status',
-  )
-  const collapsible = !compact && (item.kind === 'reasoning' || item.kind === 'command' || item.kind === 'tool')
+  // Opening a lone tool goes straight to its details. If another tool
+  // arrives, keep that first row open and preserve its scroll position.
+  const [expanded, setExpanded] = useState(singleTool)
+  const tool = item.kind === 'command' || item.kind === 'tool'
+  const collapsible = tool && !compact && hasToolDetails(item)
   const conversational = item.kind === 'user' || item.kind === 'agent'
   const prose = conversational || item.kind === 'reasoning'
-  const showContent = expanded && (!compact || prose || item.kind === 'status')
+  const showContent = !tool || (collapsible && (singleTool || expanded))
   const streaming = item.kind === 'agent' && item.status === 'streaming'
   // Some history entries retain only question metadata, without message text.
   const content = item.delivery === 'async' && !item.content.trim()
@@ -935,27 +913,28 @@ export function ActivityCard({
     return null
   }
   return (
-    <article ref={articleRef} className={`activity-card activity-${item.kind}${sourceEdit ? ' activity-source-edit' : ''}${item.phase ? ` activity-agent-${item.phase}` : ''}${animating ? ' activity-streaming' : ''}${workingTrace ? ' activity-working-trace' : ''}${activeTrace ? ' activity-active-trace' : ''}`} data-activity-id={item.id}>
+    <article ref={articleRef} className={`activity-card activity-${item.kind}${sourceEdit ? ' activity-source-edit' : ''}${item.phase ? ` activity-agent-${item.phase}` : ''}${animating ? ' activity-streaming' : ''}${workingTrace ? ' activity-working-trace' : ''}${activeTrace ? ' activity-active-trace' : ''}`} data-activity-id={singleTool ? undefined : item.id}>
       {showMeta && item.kind === 'agent' && item.durationMs && (
         <div className="activity-response-meta">
           <span>Worked for {formatDuration(item.durationMs)}</span>
           <ChevronRight size={14} />
         </div>
       )}
-      {!prose && (
+      {tool && !singleTool && (
         <header>
-          <span className="activity-icon">{icon(item.kind)}</span>
-          <WorkingShimmer className="activity-title" active={activeTrace && visible}>{item.title}</WorkingShimmer>
-          {collapsible && (
-            <button
-              className="icon-button compact"
-              type="button"
-              aria-label={expanded ? 'Collapse' : 'Expand'}
-              onClick={() => setExpanded((value) => !value)}
-            >
-              <ChevronDown size={14} className={expanded ? 'rotated' : ''} />
-            </button>
-          )}
+          <ToolHeading
+            label={toolActivityTitle(item.title)}
+            item={item}
+            active={activeTrace && visible}
+            expanded={expanded}
+            onToggle={collapsible ? () => setExpanded((value) => !value) : undefined}
+          />
+        </header>
+      )}
+      {item.kind === 'status' && (
+        <header>
+          <span className="activity-icon"><Activity size={15} aria-hidden="true" /></span>
+          <span className="activity-title">{item.title}</span>
         </header>
       )}
       {showContent && (
@@ -990,7 +969,7 @@ export function ActivityCard({
             </div>
           )}
           {questionSession
-            ? <AsyncQuestionRequest item={item} session={questionSession} />
+            ? <AsyncQuestionRequest item={item} session={questionSession} activeTurn={questionWorking} />
             : sourceEdit ? (
               <div className="activity-source-edit-note">
                 <div className="activity-source-edit-label">
@@ -999,6 +978,8 @@ export function ActivityCard({
                 </div>
                 <p title={sourceEdit.instruction}>{sourceEdit.instruction}</p>
               </div>
+            ) : item.kind === 'command' || item.kind === 'tool' ? (
+              <ActivityDetails kind={item.kind} content={content} command={item.command} />
             ) : displayedContent && (
             prose && markdown
               ? (
@@ -1046,46 +1027,36 @@ function ToolActivityGroup({
   visible: boolean
 }): ReactNode {
   const [expanded, setExpanded] = useState(false)
-  const titles = [...new Set(items.map((item) => item.title))]
+  const single = items.length === 1 ? items[0] : undefined
+  const expandable = !single || hasToolDetails(single)
+  const titles = [...new Set(items.map((item) => toolActivityTitle(item.title)))]
+  const label = toolGroupLabel(titles, items.length)
   const groupActive = activeTraceId !== undefined
     && items.some((item) => item.id === activeTraceId)
-  const label = titles.map((title, index) => (
-    index === 0 ? title : `${title.charAt(0).toLowerCase()}${title.slice(1)}`
-  )).join(', ')
-  const identity = titles.join(' ').toLowerCase()
-  const ToolIcon = identity.includes('search')
-    ? Search
-    : identity.includes('edit')
-      ? Pencil
-      : identity.includes('read')
-        ? BookOpen
-        : identity.includes('command')
-          ? TerminalSquare
-          : Wrench
   return (
-    <section className="activity-tool-group">
-      <button
-        className="activity-tool-group-summary activity-working-trace"
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <ToolIcon size={14} />
-        <WorkingShimmer
-          className={`activity-tool-group-label${groupActive ? ' activity-active-trace' : ''}`}
-          active={groupActive && visible}
-        >
-          {label}
-        </WorkingShimmer>
-        <ChevronRight className={expanded ? 'rotated' : ''} size={14} />
-      </button>
-      {expanded && (
-        <div className="activity-tool-group-items">
+    <section
+      className="activity-tool-group"
+      data-activity-id={single?.id}
+      data-first-tool={single ? undefined : items[0]?.id}
+      data-last-tool={single ? undefined : items.at(-1)?.id}
+    >
+      <ToolHeading
+        group
+        label={label}
+        preview={items.length > 2 && titles.length > 1 ? titles.join(' · ') : undefined}
+        item={single}
+        active={groupActive && visible && (!expanded || Boolean(single))}
+        expanded={expanded}
+        onToggle={expandable ? () => setExpanded((value) => !value) : undefined}
+      />
+      {expanded && expandable && (
+        <div className={`activity-tool-group-items${single ? ' is-single' : ''}`}>
           {items.map((item) => (
             <MemoizedActivityCard
               item={item}
               markdown={markdown}
-              activeTrace={item.id === activeTraceId}
+              activeTrace={!single && item.id === activeTraceId}
+              singleTool={Boolean(single)}
               codeBlock={codeBlock}
               visible={visible}
               key={item.id}
@@ -1295,7 +1266,7 @@ function ActivityTurn({
   const liveTrace = working
     ? workSequence.findLast((item) => (
         (item.kind === 'reasoning' || item.kind === 'command' || item.kind === 'tool')
-        && (item.status === 'running' || item.status === 'streaming')
+        && (item.status === 'running' || item.status === 'streaming' || item.status === 'in_progress' || item.status === 'inProgress')
       ))
     : undefined
   // Tool completion and the next server event arrive separately. Keep the
@@ -1384,6 +1355,7 @@ function ActivityTurn({
               item={section.item}
               markdown={markdown}
               compact={section.kind === 'question'}
+              questionWorking={section.kind === 'question' && working}
               showMeta={false}
               copyMessage
               codeBlock={codeBlock}

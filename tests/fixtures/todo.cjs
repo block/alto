@@ -58,7 +58,7 @@ async function check() {
       window.inspect=()=>({doc:structuredClone(doc),saved:structuredClone(saved),tabs:registry.tabs(),activePage:registry.activePage()?.id,mounts,overlays:[...overlays],available:registry.available()});
       window.click=selector=>flushSync(()=>{const el=document.querySelector(selector);if(!el)throw new Error('Missing '+selector);el.click()});
       window.textClick=(text,scope='button')=>flushSync(()=>{const el=[...document.querySelectorAll(scope)].find(el=>el.textContent.trim()===text);if(!el)throw new Error('Missing button '+text);el.click()});
-      window.fill=(selector,value)=>flushSync(()=>{const el=document.querySelector(selector);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))});
+      window.fill=(selector,value)=>flushSync(()=>{const el=document.querySelector(selector);Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))});
       window.submit=selector=>flushSync(()=>document.querySelector(selector).dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
       window.context=()=>flushSync(()=>{const el=document.querySelector('[data-workspace-tab=chat]'),b=el.getBoundingClientRect();el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:b.left+8,clientY:b.bottom}))});
       window.setFail=value=>{fail=value};
@@ -73,7 +73,7 @@ async function check() {
         localStorage.setItem('codex-cordis.workspace-layout',JSON.stringify(saved));
         window.boot();
       };
-      window.key=(selector,key)=>flushSync(()=>document.querySelector(selector).dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})));
+      window.key=(selector,key,isComposing=false)=>flushSync(()=>document.querySelector(selector).dispatchEvent(new KeyboardEvent('keydown',{key,isComposing,bubbles:true,cancelable:true})));
       window.disableGroups=()=>flushSync(()=>{groups.reverse().forEach(fn=>fn());groups=[]});
       window.teardown=()=>flushSync(()=>root.unmount());
       window.reload=()=>{window.teardown();window.boot()};
@@ -82,7 +82,7 @@ async function check() {
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
     loader: { '.css': 'text' }, define: { 'process.env.NODE_ENV': '"production"' },
   })
-  const css = (await Promise.all(['src/client/styles.css', 'program/plugins/ui/appearance-tokens.css', 'program/plugins/ui/controls.css', 'program/plugins/ui/surfaces.css','program/plugins/ui/default.css','program/plugins/theme.css'].map(file=>fs.readFile(file,'utf8')))).join('\n').replace(/@import[^;]+;/g,'')
+  const css = (await Promise.all(['src/client/styles.css', 'program/plugins/ui/appearance-tokens.css', 'program/plugins/ui/controls.css', 'program/plugins/ui/surfaces.css','program/plugins/ui/default.css','program/plugins/theme.css','program/plugins/ui/focus.css'].map(file=>fs.readFile(file,'utf8')))).join('\n').replace(/@import[^;]+;/g,'')
   const server=http.createServer((request,response)=>response.end('<!doctype html><style>'+css+'\n#root{height:100vh}</style><div id="root"></div>'))
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   const win=new BrowserWindow({show:false,width:1200,height:760,webPreferences:{offscreen:true,sandbox:true,contextIsolation:true,backgroundThrottling:false}})
@@ -112,8 +112,18 @@ async function check() {
     assert.equal((await run('inspect()')).activePage,undefined,'Selecting a chat returns to it')
     assert.equal(await run('inspect().mounts'),before,'Changing views keeps chats mounted')
     await run("click('[aria-label=\"Tasks\"]')")
-    await run("fill('[aria-label=\"Add a task to Unsorted\"]','Triage issue');submit('.todo-unsorted form')")
+    await run("click('.todo-unsorted .todo-add-item label')")
+    assert.equal(await run("document.activeElement.getAttribute('aria-label')"),'Add a task to Unsorted')
+    await run("fill('.todo-unsorted form input','Review the search flow across projects. '.repeat(5));submit('.todo-unsorted form');fill('.todo-unsorted form input','Next draft')")
     await until("inspect().doc.projects.at(-1).items.length===1")
+    await settle()
+    assert.equal(await run("document.querySelector('.todo-unsorted form input').value"),'Next draft','Saving a task preserves subsequent typing')
+    const rowHeight=await run("document.querySelector('.todo-unsorted .todo-item-line').clientHeight")
+    await run("click('.todo-unsorted .todo-edit-name')")
+    assert.equal(await run("document.querySelector('.todo-unsorted .todo-item-line').clientHeight"),rowHeight,'Editing a wrapped task preserves row height')
+    assert.equal(await run("document.activeElement.scrollHeight <= document.activeElement.clientHeight"),true,'All lines remain visible')
+    await run("fill('.todo-unsorted .todo-inline-input','Triage issue');key('.todo-unsorted .todo-inline-input','Enter')")
+    await until("document.querySelector('[aria-label=\"Complete Triage issue\"]:not(:disabled)')")
     await run("click('[aria-label=\"Complete Triage issue\"]')")
     await until("inspect().doc.projects.at(-1).items[0].done")
     await run("click('[aria-label=\"Close Tasks\"]')")
@@ -122,6 +132,15 @@ async function check() {
     await run("textClick('Move to Tasks…')")
     await until("document.querySelector('[aria-label=\"Filter destinations\"]')")
     assert.equal(await run("document.querySelector('.todo-destinations button[aria-pressed=true]').textContent"),'alpha')
+    const searchTop = await run("document.querySelector('.todo-search').getBoundingClientRect().top")
+    await run("fill('.todo-search','no matching destination')")
+    assert.equal(await run("document.querySelector('.todo-destinations [role=status]').textContent"),'No matching projects or tasks')
+    assert.equal(await run("document.querySelector('.todo-search').getBoundingClientRect().top"),searchTop,'Filtering keeps the search box in place')
+    assert.equal(await run("document.querySelector('.todo-primary').disabled"),true,'Cannot move a chat to a hidden selection')
+    await run("fill('.todo-search','  beta ')")
+    assert.equal(await run("document.querySelector('.todo-destination-project button').textContent"),'beta')
+    assert.equal(await run("document.querySelector('.todo-primary').disabled"),true)
+    await run("fill('.todo-search','')")
     await run("setFail(true);textClick('Move chat')")
     await until("document.querySelector('.todo-error')?.textContent==='Disk unavailable'")
     assert.ok((await run('inspect()')).tabs.some(tab=>tab.id==='chat'),'A failed save must leave the chat tab open')
@@ -130,6 +149,9 @@ async function check() {
     assert.ok(!(await run('inspect()')).tabs.some(tab=>tab.id==='chat'),'Successful move closes the exact source tab')
     assert.equal((await run('linkedTask()')).chats[0].thread.id,'chat-1')
     assert.equal((await run('linkedTask()')).text,'Search','The new task takes the tab name, not the conversation name')
+    await run("click('.todo-chat button[aria-expanded]');key('.todo-row-options button','Escape')")
+    assert.equal(await run("document.activeElement.getAttribute('aria-expanded')"),'false','Escape returns to the options button')
+    assert.equal((await run('inspect()')).activePage,'todo')
     await run("click('[aria-label=\"Rename Fix the search flow\"]');fill('[aria-label=\"Conversation name\"]','   ')")
     assert.equal(await run("document.querySelector('[aria-label=\"Save conversation name\"]').disabled"),true)
     await run("fill('[aria-label=\"Conversation name\"]','Discard this');key('[aria-label=\"Conversation name\"]','Escape')")
@@ -150,8 +172,13 @@ async function check() {
     await until("linkedTask().chats[0].thread.title==='Ship search support'")
     assert.ok((await run('inspect()')).tabs.some(tab=>tab.title==='Search'),'Conversation names do not rename the task or tab')
     assert.equal((await run('inspect()')).activePage,'todo','Renaming an open chat keeps Tasks visible')
+    await run("click('[title=\"Edit Search\"]');fill('[aria-label=\"Edit Search\"]','検索');key('.todo-inline-input','Enter',true);key('.todo-inline-input','Escape',true)")
+    assert.equal(await run("document.activeElement.value"),'検索','Input method keys leave the task editor open')
+    await run("key('.todo-inline-input','Escape')")
+    assert.equal(await run("document.activeElement.title"),'Edit Search','Escape returns to the task without changing it')
     await run("click('[title=\"Edit Search\"]');fill('[aria-label=\"Edit Search\"]','Finish release');key('[aria-label=\"Edit Search\"]','Enter')")
     await until("inspect().tabs.some(tab=>tab.title==='Finish release') && linkedTask().text==='Finish release'")
+    await until("document.activeElement.title==='Edit Finish release'")
     assert.equal((await run('linkedTask()')).chats[0].thread.title,'Ship search support','Task edits leave conversation names intact')
     await run("renameTab();fill('.workspace-tab-name-input','Release ready');setFail(true);key('.workspace-tab-name-input','Enter')")
     await until("document.querySelector('.workspace-tab-rename-error')?.getAttribute('aria-label')==='Disk unavailable'")
@@ -173,6 +200,12 @@ async function check() {
       if(process.env.ALTO_TODO_ARTIFACT_DIR){await fs.mkdir(process.env.ALTO_TODO_ARTIFACT_DIR,{recursive:true});await fs.writeFile(path.join(process.env.ALTO_TODO_ARTIFACT_DIR,'todo-'+width+'.png'),(await win.webContents.capturePage()).toPNG())}
       await run("click('[aria-label=\"Move Review search flow\"]')")
       await settle()
+      assert.equal(await run("document.querySelector('.todo-primary').disabled"),true,'Choosing the current project must not reorder tasks')
+      assert.equal(await run("document.querySelector('.todo-search').placeholder"),'Find a project…')
+      await run("fill('.todo-search','Review search flow')")
+      assert.equal(await run("document.querySelector('.todo-destinations [role=status]').textContent"),'No matching projects')
+      await run("fill('.todo-search','');textClick('beta','.todo-destination-project button')")
+      assert.equal(await run("document.querySelector('.todo-primary').disabled"),false)
       const dialog=await run("(()=>{const b=document.querySelector('[role=dialog]').getBoundingClientRect();return {left:b.left,right:b.right,bottom:b.bottom}})()")
       assert.ok(dialog.left>=0 && dialog.right<=width && dialog.bottom<=760,JSON.stringify(dialog))
       if(process.env.ALTO_TODO_ARTIFACT_DIR)await fs.writeFile(path.join(process.env.ALTO_TODO_ARTIFACT_DIR,'move-'+width+'.png'),(await win.webContents.capturePage()).toPNG())

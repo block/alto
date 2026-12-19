@@ -49,6 +49,7 @@
   color: var(--ui-text);
   font-size: var(--type-body);
   line-height: var(--line-body);
+  text-overflow: ellipsis;
 }
 .chat-history-search input::placeholder { color: var(--ui-text-secondary); }
 .chat-history-search input::-webkit-search-cancel-button { display: none; }
@@ -62,6 +63,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  container-type: inline-size;
 }
 .chat-history-scroll:focus-visible {
   outline: 1px solid var(--ui-focus);
@@ -187,6 +189,9 @@
   color: var(--ui-text-secondary);
 }
 .chat-history-row-detail > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Keep short workspace and provider names intact before shortening the branch. */
+.chat-history-row-detail > span:not(:last-child) { flex-shrink: 0; max-width: 34%; }
+.chat-history-row-detail > span:first-child:nth-last-child(3) { max-width: 68%; }
 .chat-history-row-end {
   display: flex;
   align-items: center;
@@ -206,21 +211,46 @@
   font-size: var(--type-label);
   text-align: center;
 }
-.chat-history-more p { margin: 0; }
+.chat-history-more p { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 .chat-history-notice { overflow-wrap: anywhere; color: var(--danger); font-size: var(--type-label); }
+
+/* In a split pane, let excerpts and metadata use the space below the time. */
+@container (max-width: 31rem) {
+  .chat-history-scope {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+  .chat-history-scope-leading { display: contents; }
+  .chat-history-scope > [role='status'] { text-align: end; }
+  .chat-history-filters { grid-column: 1 / -1; justify-self: start; }
+  .chat-history-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .chat-history-row-content { display: contents; }
+  .chat-history-row-content > span:not(.chat-history-row-title) { grid-column: 1 / -1; }
+  .chat-history-row-end { grid-column: 2; grid-row: 1; }
+  .chat-history-row-detail { gap: var(--space-1); }
+}
+
 .chat-history-context-menu {
   position: fixed;
   z-index: 520;
-  min-width: 156px;
+  width: max-content;
+  min-width: min(calc(100vw - var(--space-4)), calc(var(--overview-stat-width) + var(--space-5)));
+  max-width: calc(100vw - var(--space-4));
+  max-height: calc(100dvh - var(--space-4));
+  overflow: auto;
   display: grid;
-  gap: 2px;
-  padding: 5px;
+  gap: calc(var(--space-1) / 2);
+  padding: var(--space-1);
 }
 .chat-history-context-menu > button {
   display: flex;
   width: 100%;
   align-items: center;
-  padding: 6px 8px;
+  padding: var(--ui-row-block-padding) var(--space-2);
   border: 0;
   border-radius: var(--ui-row-radius);
   background: transparent;

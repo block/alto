@@ -77,6 +77,8 @@ describe('chat search model', () => {
       { start: 2, end: 4 },
     ])
     expect(countTextMatches('hello', '', false)).toBe(0)
+    expect(countTextMatches('aaaA'.repeat(10_000), 'aa', false)).toBe(20_000)
+    expect(countTextMatches('aaaA'.repeat(10_000), 'aa', true)).toBe(10_000)
   })
 
   it('wraps and clamps match indices cleanly', () => {

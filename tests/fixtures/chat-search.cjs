@@ -32,10 +32,18 @@ async function check() {
           { id: 'a-old', kind: 'agent', title: 'Codex', phase: 'final_answer', durationMs: 1200, content: 'Earlier reply.\\n\\n' + makeFiller('Old', 12), timestamp: '09:01' },
           ...Array.from({ length: 24 }, (_, index) => ([
             { id: 'u-mid-' + index, kind: 'user', title: 'You', content: 'Middle prompt ' + index, timestamp: '09:10' },
+            ...(index === 0 ? [{ id: 't-old', kind: 'command', title: 'Searched files', command: 'rg older_command_needle', content: '', timestamp: '09:10' }] : []),
             { id: 'a-mid-' + index, kind: 'agent', title: 'Codex', phase: 'final_answer', durationMs: 800, content: 'Middle response ' + index + '.\\n\\n' + makeFiller('Mid ' + index, 3), timestamp: '09:11' },
           ])).flat(),
           { id: 'u-folded', kind: 'user', title: 'You', content: 'Check the hidden trace for details', timestamp: '09:40' },
-          { id: 't-folded', kind: 'tool', title: 'grep', content: 'Matched secretNeedle inside tool output', status: 'completed', timestamp: '09:41' },
+          { id: 'other-1', kind: 'tool', title: 'Read files', content: 'Another group', timestamp: '09:40' },
+          { id: 'other-2', kind: 'tool', title: 'Read files', content: 'Other content', timestamp: '09:40' },
+          { id: 'other-reason', kind: 'reasoning', title: 'Thinking', content: 'Checking paths', timestamp: '09:40' },
+          { id: 't-cordis', kind: 'tool', title: 'Used cordis', content: '   ', status: 'completed', timestamp: '09:41' },
+          { id: 't-folded', kind: 'command', title: 'Ran a command', command: 'rg hidden_path_name', content: 'line\\n'.repeat(40) + 'Matched secretNeedle inside tool output', status: 'completed', timestamp: '09:41' },
+          { id: 't-agent', kind: 'tool', title: 'Used subAgentActivity', content: '', status: 'completed', timestamp: '09:41' },
+          { id: 'reason', kind: 'reasoning', title: 'Thinking', content: 'Checking again.', timestamp: '09:41' },
+          { id: 't-single', kind: 'tool', title: 'Used subAgentActivity', content: JSON.stringify({type:'subAgentActivity',agentPath:'/root/single_tool_result',agentThreadId:'raw-only-id',kind:'started'}), status: 'completed', timestamp: '09:41' },
           { id: 'a-folded', kind: 'agent', title: 'Codex', phase: 'final_answer', durationMs: 1500, content: 'Completed folded turn with **Alpha** uppercase and inline \`alpha\` code.', timestamp: '09:42' },
           { id: 'u-latest', kind: 'user', title: 'You', content: 'Final question with alpha again', timestamp: '09:50' },
           { id: 'a-latest', kind: 'agent', title: 'Codex', phase: 'final_answer', durationMs: 900, content: 'Latest response mentioning alpha at the bottom.\\n\\n' + makeFiller('Latest', 14), timestamp: '09:51' },
@@ -288,6 +296,15 @@ async function check() {
     await run('shortcut("f", { metaKey: true })')
     await until('inspect().open && inspect().focusedInput')
 
+    // A command may be loaded but outside the initial 24 visible turns.
+    assert.equal(await run(`document.querySelector('[data-activity-id="u-mid-0"]') === null`), true)
+    await run('setQuery("older_command_needle")')
+    await until('inspect().extras.some((text) => text.includes("folded details"))')
+    await run('[...document.querySelectorAll(".chat-search-extra-action")].find((b) => b.textContent === "Expand").click()')
+    await until('inspect().count === "1 / 1" && inspect().currentHighlightSize === 1')
+    assert.equal(await run(`[...CSS.highlights.get('alto-chat-search-current')][0].toString()`), 'older_command_needle')
+    assert.equal(await run('inspect().loadEarlierCalls'), 0, 'Revealing a loaded command needs no history request')
+
     // Search "alpha" — should auto-reveal the older unwindowed turn u-old too!
     await run('setQuery("alpha")')
     await until('inspect().count === "1 / 5"')
@@ -322,6 +339,43 @@ async function check() {
     await until('inspect().count === "No matches" && inspect().extras.some((text) => text.includes("folded details"))')
     await run('[...document.querySelectorAll(".chat-search-extra-action")].find((b) => b.textContent === "Expand").click()')
     await until('inspect().count === "1 / 1" && inspect().currentHighlightSize === 1')
+    await until(`document.querySelector('[aria-label="Output"].activity-detail-scroll')?.scrollTop > 0`)
+    assert.equal(await run(`(() => {
+      const rect = [...CSS.highlights.get('alto-chat-search-current')][0].getBoundingClientRect()
+      const box = document.querySelector('[aria-label="Output"].activity-detail-scroll').getBoundingClientRect()
+      return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+    })()`), true, 'A hit at the end of long output is visible inside the result')
+    assert.equal(await run(`document.querySelectorAll('[data-activity-id="t-cordis"] button, [data-activity-id="t-agent"] button').length`), 0)
+    assert.equal(await run(`document.querySelector('[data-activity-id="t-agent"]').textContent`), 'Subagent activity')
+    assert.equal(await run(`document.querySelector('[data-activity-id="t-single"] button').ariaExpanded`), 'false')
+    assert.equal(await run(`document.querySelector('[data-first-tool="other-1"] button').ariaExpanded`), 'false',
+      'Groups in the same turn without a hit remain folded')
+    await run(`document.querySelector('[data-activity-id="t-folded"] header button').click()`)
+    await run('setQuery("hidden_path_name")')
+    await until('inspect().extras.some((text) => text.includes("folded details"))')
+    await run('[...document.querySelectorAll(".chat-search-extra-action")].find((b) => b.textContent === "Expand").click()')
+    await until('inspect().count === "1 / 1" && inspect().currentHighlightSize === 1')
+    await run('setQuery("single_tool_result")')
+    await until('inspect().extras.some((text) => text.includes("folded details"))')
+    await run('[...document.querySelectorAll(".chat-search-extra-action")].find((b) => b.textContent === "Expand").click()')
+    await until('inspect().count === "1 / 1" && inspect().currentHighlightSize === 1')
+    assert.equal(await run(`document.querySelectorAll('[data-activity-id="t-single"] .activity-tool-heading').length`), 0,
+      'A single call opens directly without a second disclosure')
+    assert.equal(await run(`document.querySelector('.activity-detail-format').ariaPressed`), 'false')
+    await run('setQuery("raw-only-id")')
+    await until('inspect().extras.some((text) => text.includes("folded details"))')
+    await run('[...document.querySelectorAll(".chat-search-extra-action")].find((b) => b.textContent === "Expand").click()')
+    await until('inspect().count === "1 / 1" && inspect().currentHighlightSize === 1')
+    assert.equal(await run(`document.querySelector('.activity-detail-format').ariaPressed`), 'true',
+      'Searching for an internal ID can reveal the original payload')
+
+    // Heading hits need the group open, but neither result body.
+    await run('setQuery("Read files")')
+    await until('inspect().extras.some((text) => text.includes("folded details"))')
+    await run('[...document.querySelectorAll(".chat-search-extra-action")].find((b) => b.textContent === "Expand").click()')
+    await until('inspect().count === "1 / 2" && inspect().currentHighlightSize === 1')
+    assert.equal(await run(`document.querySelectorAll('[data-first-tool="other-1"] .activity-tool-heading[aria-expanded="false"]').length`), 2,
+      'The headings are highlighted without mounting their tool results')
 
     // Verify responsive layout at normal (1100px) and narrow (380px) widths
     for (const width of [1100, 380]) {

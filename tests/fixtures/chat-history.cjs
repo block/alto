@@ -99,7 +99,21 @@ async function check() {
         }
       }
     }
-    await run('setVisible(false);scrollEnd()')
+    await run(`(() => {
+      const row = document.querySelectorAll('.chat-history-row')[1]
+      row.focus()
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }))
+    })()`)
+    await until("document.activeElement.getAttribute('role') === 'menuitem'")
+    await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))")
+    await frames()
+    assert.equal(await run("document.activeElement === document.querySelectorAll('.chat-history-row')[1]"), true, 'Escape restores focus to the invoking row')
+    await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}))")
+    await until("!!document.querySelector('.chat-history-context-menu')")
+    await run('setVisible(false)')
+    await frames()
+    assert.equal(await run("document.querySelectorAll('.chat-history-context-menu').length"), 0, 'a hidden pane dismisses its portaled actions')
+    await run('scrollEnd()')
     await frames()
     assert.equal(await run('requests.length'), 1, 'hidden panes must not load more pages')
     await run('setVisible(true)')

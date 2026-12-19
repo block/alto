@@ -317,6 +317,7 @@ export class HotkeysService implements ClientHotkeysService {
   private readonly blur = () => {
     this.modifierLeaderArmed = false
     this.clearPendingLeader()
+    this.cancelRecording()
   }
   private config: PersistedConfig
   private state: ClientHotkeysSnapshot
@@ -362,7 +363,7 @@ export class HotkeysService implements ClientHotkeysService {
       return () => {
         active = false
         if (this.actions.get(action.id) === action) this.actions.delete(action.id)
-        this.emit()
+        this.emit(this.state.recordingActionId === action.id ? { recordingActionId: undefined } : {})
       }
     }, `clientHotkeys.registerAction(${JSON.stringify(action.id)})`)
     return {
@@ -766,7 +767,7 @@ function ShortcutsPanel({
           <strong>Leader key</strong>
           <small>Leader shortcuts pause while you type or edit a field.</small>
         </span>
-        <select value={state.leader} onChange={(event) => service.setLeader(event.target.value)}>
+        <select aria-label="Leader key" value={state.leader} onChange={(event) => service.setLeader(event.target.value)}>
           <option value="Alt">Option (⌥)</option>
           <option value=" ">Space</option>
           <option value=",">Comma</option>
@@ -788,10 +789,23 @@ function ShortcutsPanel({
                       <strong>{action.label}</strong>
                       {action.detail && <small>{action.detail}</small>}
                     </span>
-                    <span className="shortcut-binding">{bindingLabel(action.binding, state.leader)}</span>
+                    <span className="shortcut-binding">
+                      {recording
+                        ? <span className="hotkey-unassigned" role="status">Press a key…</span>
+                        : bindingLabel(action.binding, state.leader)}
+                    </span>
                     {action.binding?.kind !== 'global' && (
-                      <button type="button" onClick={() => service.beginRecording(action.id)}>
-                        {recording ? 'Press a key…' : 'Change'}
+                      <button
+                        type="button"
+                        aria-label={`${recording ? 'Cancel changing' : 'Change'} shortcut for ${action.label}`}
+                        onClick={(event) => {
+                          if (recording) return service.cancelRecording()
+                          event.currentTarget.focus({ preventScroll: true })
+                          service.beginRecording(action.id)
+                        }}
+                        onBlur={() => { if (recording) service.cancelRecording() }}
+                      >
+                        {recording ? 'Cancel' : 'Change'}
                       </button>
                     )}
                   </div>
@@ -932,6 +946,26 @@ function HotkeysRoot({
   const activeOverlay = useSyncExternalStore(overlays.subscribe, overlays.snapshot)
   const open = activeOverlay === 'hotkeys'
   const close = () => overlays.close('hotkeys')
+  const dialog = useRef<HTMLElement>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const previous = document.activeElement
+    const element = dialog.current
+    element?.querySelector('button')?.focus({ preventScroll: true })
+    // An overlay can be replaced before React unmounts the recording button.
+    const unsubscribe = overlays.subscribe(() => {
+      if (overlays.snapshot() !== 'hotkeys') service.cancelRecording()
+    })
+    return () => {
+      unsubscribe()
+      service.cancelRecording()
+      if (!overlays.snapshot() && previous instanceof HTMLElement && previous.isConnected
+        && (document.activeElement === document.body || element?.contains(document.activeElement))) {
+        previous.focus({ preventScroll: true })
+      }
+    }
+  }, [open, overlays, service])
 
   useEffect(() => {
     if (!open) return
@@ -947,8 +981,26 @@ function HotkeysRoot({
       <ButtonHotkeyHint state={state} />
       <LeaderHud state={state} />
       {open && (
-        <ConversationPaneOverlay className="hotkeys-backdrop" onMouseDown={close}>
-          <section className="hotkeys-dialog" role="dialog" aria-modal="true" aria-label="Hotkeys" onMouseDown={(event) => event.stopPropagation()}>
+        <ConversationPaneOverlay className="hotkeys-backdrop" onMouseDown={(event) => { event.preventDefault(); close() }}>
+          <section
+            ref={dialog}
+            className="hotkeys-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Hotkeys"
+            onMouseDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key !== 'Tab' || event.defaultPrevented) return
+              const controls = event.currentTarget.querySelectorAll<HTMLElement>('button, select')
+              const first = controls[0]
+              const last = controls[controls.length - 1]
+              if (event.target === (event.shiftKey ? first : last)) {
+                const target = event.shiftKey ? last : first
+                event.preventDefault()
+                target?.focus()
+              }
+            }}
+          >
             <header className="hotkeys-dialog-header">
               <span className="hotkeys-dialog-title"><Keyboard size={16} /><strong>Hotkeys</strong></span>
               <button className="hotkeys-close" type="button" aria-label="Close hotkeys" onClick={close}><X size={15} /></button>
@@ -956,7 +1008,7 @@ function HotkeysRoot({
             <ShortcutsPanel state={state} service={service} />
             <footer className="hotkeys-footer">
               <span><Hash size={12} /> Leader: <kbd>{formatHotkeyKey(state.leader)}</kbd></span>
-              <span><kbd>Esc</kbd> Close</span>
+              <span><kbd>Esc</kbd> {state.recordingActionId ? 'Cancel' : 'Close'}</span>
             </footer>
           </section>
         </ConversationPaneOverlay>

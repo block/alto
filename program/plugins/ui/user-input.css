@@ -17,6 +17,7 @@
   overflow-wrap: anywhere;
 }
 
+.input-request > p { margin: 0; }
 .input-request-heading,
 .input-question-header {
   color: var(--ui-text);
@@ -28,6 +29,8 @@
 .input-question legend { width: 100%; padding: 0; margin-bottom: var(--space-2); }
 .input-question-header { display: block; margin-bottom: var(--space-1); }
 .input-question-title { display: block; color: var(--ui-text); overflow-wrap: anywhere; }
+.input-question-hint { color: var(--ui-text-secondary); font-size: var(--type-label); }
+.input-question:has(input:user-invalid) .input-question-hint { color: var(--ui-danger); }
 .input-question-options { display: grid; gap: var(--space-1); }
 
 .input-question-option {
@@ -44,7 +47,7 @@
   cursor: pointer;
 }
 
-.input-question-option:hover { background: var(--ui-hover); }
+.input-question-option:hover:where(:not(:has(input:disabled))) { background: var(--ui-hover); }
 .input-question-option:has(input:checked) { background: var(--ui-selected); border-color: transparent; }
 .input-question-option:has(input:focus-visible) { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
 .input-question-option:has(input:disabled) { cursor: default; }
@@ -68,6 +71,7 @@
   border-radius: var(--radius-pill);
   color: var(--ui-text);
 }
+.input-question-option > input[type='checkbox'] + .input-question-indicator { border-radius: var(--radius-dense); }
 .input-question-option:has(input:checked) .input-question-indicator { color: var(--ui-on-action); background: var(--ui-action); border-color: var(--ui-action); }
 .input-question-option-copy { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 .input-question-description { color: var(--ui-text-secondary); font-size: var(--type-label); }

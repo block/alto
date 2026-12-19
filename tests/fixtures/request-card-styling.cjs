@@ -26,6 +26,7 @@ async function check() {
           {id:'custom',question:'Additional context',options:[]}
         ]}),
         request('agent/requestApproval',{title:'Allow this action?',options:[
+          {id:'always',kind:'allow_always',label:'Always allow access to the supplied workspace'},
           {id:'allow',kind:'allow_once',label:'Allow this action with the supplied workspace context'},
           {id:'deny',kind:'reject_once',label:'Decline'}
         ]}),
@@ -37,9 +38,27 @@ async function check() {
         ]}),
         null,
       ];
+      window.calls=[];
+      window.fail=false;
+      const resolve=async(id,result)=>{calls.push({id,result});if(fail)throw new Error('Provider disconnected')};
       window.renderSample=index=>flushSync(()=>root.render(samples[index]
-        ? <ApprovalRequest key={index} request={samples[index]} resolve={async()=>{}}/>
-        : <ProgramProposalRequest proposal={{id:'proposal',summary:'Update request-card styling for '+long,files:[{path:'plugins/example.ts',content:long}]}} resolve={async()=>{}}/>));
+        ? <ApprovalRequest key={index} request={samples[index]} resolve={resolve}/>
+        : <ProgramProposalRequest proposal={{id:'proposal',summary:'Update request-card styling for '+long,files:[{path:'plugins/example.ts',content:long}]}} resolve={resolve}/>));
+      window.renderForm=()=>flushSync(()=>root.render(<ApprovalRequest request={request('agent/requestUserInput',{
+        message:'Choose checks for '+long,schema:{required:['checks','extras'],properties:{
+          checks:{type:'array',title:'Checks',minItems:2,maxItems:2,default:['lint'],items:{enum:['lint','build','test']}},
+          extras:{type:'array',title:'Extras',items:{enum:['docs']}},
+          optional:{type:'array',title:'Optional checks',minItems:2,items:{enum:['format','spell']}},
+          scope:{type:'string',title:'Scope',enum:['workspace','project'],default:'project'},
+          update:{type:'boolean',title:'Update?',default:false}
+        }}
+      })} resolve={resolve}/>));
+      window.click=selector=>flushSync(()=>document.querySelector(selector).click());
+      window.edit=text=>flushSync(()=>{
+        const field=document.querySelector('textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,text);
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      });
       window.samples=samples.length;
       window.renderSample(0);
       window.teardown=()=>flushSync(()=>root.unmount());
@@ -86,6 +105,9 @@ async function check() {
           assert.ok(metrics.left >= 0 && metrics.right <= width, context + JSON.stringify(metrics))
           assert.ok(metrics.scroll <= width && metrics.cardScroll <= metrics.cardWidth, context + JSON.stringify(metrics))
           assert.ok(metrics.controls, 'Controls overflow: ' + context)
+          if (index === 0) {
+            assert.equal(await run('document.querySelector(".approval-command pre").textContent'), 'npm run check')
+          }
           for (const text of metrics.contrast) assert.ok(text.ratio >= 4.5, context + JSON.stringify(text))
           const control = await run(`(()=>{const el=document.querySelector('input:not([type=radio]),select,textarea');if(!el)return null;el.focus();const style=getComputedStyle(el);return {outline:style.outlineStyle,width:parseFloat(style.outlineWidth),placeholder:contrast(el,'::placeholder'),active:document.activeElement===el,visible:el.matches(':focus-visible'),focused:document.hasFocus()}})()`)
           if (control) {
@@ -112,6 +134,48 @@ async function check() {
         }
       }
     }
+    // A persistent grant keeps its position and provider ID without competing with Allow once.
+    await run('renderSample(5)')
+    assert.deepEqual(await run("[...document.querySelectorAll('button')].map(b=>b.classList.contains('primary'))"), [false,true,false])
+    await run("fail=true;click('button.primary')")
+    await settle()
+    assert.equal(await run("document.querySelector('[role=alert]').textContent"), 'Provider disconnected')
+    await run("fail=false;click('button:first-child')")
+    await settle()
+    await run("click('button:last-child')")
+    await settle()
+    assert.deepEqual(await run('calls.map(call=>call.result)'), [{optionId:'allow'},{optionId:'always'},{optionId:'deny'}])
+    assert.ok(await run("!document.querySelector('[role=alert]')"))
+    await run("renderSample(7);fail=true;click('button.primary')")
+    await settle()
+    assert.equal(await run("document.querySelector('[role=alert]').textContent"), 'Provider disconnected')
+    await run("fail=false;click('button.danger')")
+    await settle()
+    assert.deepEqual(await run('calls.slice(-2)'), [{id:'proposal',result:'accept'},{id:'proposal',result:'decline'}])
+
+    await run("calls=[];renderSample(2);edit('{broken');click('button.primary')")
+    assert.equal(await run('calls.length'), 0)
+    assert.ok(await run("document.activeElement.value==='{broken' && document.activeElement.getAttribute('aria-invalid')==='true'"))
+    assert.ok(await run("document.querySelector('[role=alert]').textContent.includes('valid JSON')"))
+    await run("edit(JSON.stringify({scope:'session'}));click('button.primary')")
+    await settle()
+    assert.deepEqual(await run('calls'), [{id:1,result:{scope:'session'}}])
+
+    // Required arrays may be empty without a minimum. An untouched optional array stays absent.
+    await run('calls=[];renderForm()')
+    assert.ok(await run("document.querySelector('legend').textContent.includes('Select exactly 2')"))
+    assert.ok(await run("document.querySelector('input').checked"))
+    assert.ok(await run("parseFloat(getComputedStyle(document.querySelector('.input-question-indicator')).borderRadius)<document.querySelector('.input-question-indicator').offsetWidth/2"))
+    await run("click('button.primary')")
+    assert.equal(await run('calls.length'), 0)
+    await run("click('.input-question-option:nth-child(2)');click('.input-question-option:nth-child(3)');click('button.primary')")
+    assert.equal(await run('calls.length'), 0)
+    await run("click('button.ghost')")
+    await settle()
+    assert.deepEqual(await run('calls.pop()'), {id:1,result:{action:'decline'}})
+    await run("click('.input-question-option:nth-child(3)');click('button.primary')")
+    await settle()
+    assert.deepEqual(await run('calls'), [{id:1,result:{action:'accept',content:{checks:['lint','build'],extras:[],scope:'project',update:false}}}])
     await run('teardown()')
     console.log(`Request card styling checks passed: ${checks} theme, width, and request combinations`)
   } finally {

@@ -22,7 +22,7 @@ async function check() {
 
         const overlays = new OverlayStore()
         const now = Math.floor(Date.now() / 1000)
-        const openThread = { id: 'open-1', title: 'Active work', preview: 'Editing components', cwd: '/repo/alto', projectId: 'alto', createdAt: now - 60, updatedAt: now - 30 }
+        const openThread = { id: 'open-1', title: 'Active work', preview: 'Editing components', cwd: '/repo/alto', projectId: 'alto', providerId: 'Gemini', gitInfo: { branch: 'feature/' + 'long-branch-'.repeat(18) }, createdAt: now - 60, updatedAt: now - 30 }
         const closedBookmarked = { id: 'saved-1', title: 'Deployment checklist', preview: 'Steps for releasing v2', cwd: '/repo/alto', projectId: 'alto', createdAt: now - 86400 * 3, updatedAt: now - 86400 * 3, gitInfo: { branch: 'release/v2' } }
         const unbookmarkedHistory = { id: 'old-2', title: 'Quick question', preview: 'What is a mutex', cwd: '/repo/alto', projectId: 'alto', createdAt: now - 3600, updatedAt: now - 3600 }
 
@@ -46,6 +46,7 @@ async function check() {
               return { bookmarks: bookmarksState }
             }
             if (method === 'chat-history.list') {
+              if (window.failList) throw new Error('Failed to load /repo/' + 'x'.repeat(250))
               return { threads: [openThread, unbookmarkedHistory], nextCursor: null }
             }
             if (method === 'chat-history.search') {
@@ -181,25 +182,39 @@ async function check() {
     await run('document.querySelectorAll(".chat-history-row")[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }))')
     await frames()
     assert.equal(await run('document.querySelector("[role=menuitem]").textContent'), 'Bookmark')
+    await run('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }))')
+    assert.equal(await run('document.activeElement.textContent'), 'Mark as unread')
+    await run('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }))')
+    assert.equal(await run('document.activeElement.textContent'), 'Bookmark')
     await run('document.querySelector("[role=menuitem]").click()')
     await frames()
     await until('document.querySelector(".chat-history-filter-count").textContent === "2"')
 
     // Verify History filter layout at 1100px and 360px in light & dark themes
     for (const theme of ['light', 'dark']) {
-      for (const width of [1100, 360]) {
+      for (const width of [1100, 360, 272]) {
         win.setContentSize(width, 760)
         await run(`document.documentElement.dataset.altoTheme = '${theme}'`)
         await frames()
         const metrics = await run(`(() => {
           const scroll = document.querySelector('.chat-history-scroll')
           const filters = document.querySelector('.chat-history-filters').getBoundingClientRect()
-          return { overflow: scroll.scrollWidth > scroll.clientWidth, filtersRight: filters.right, innerWidth: window.innerWidth }
+          const fields = [...document.querySelector('.chat-history-row-detail').children]
+          const clipped = fields.slice(0, -1).filter(field => field.scrollWidth > field.clientWidth).map(field => field.textContent)
+          return { overflow: scroll.scrollWidth > scroll.clientWidth, clipped, filtersRight: filters.right, innerWidth: window.innerWidth }
         })()`)
         assert.equal(metrics.overflow, false, JSON.stringify(metrics))
+        assert.deepEqual(metrics.clipped, [], 'a long branch should leave the workspace and provider readable')
         assert.ok(metrics.filtersRight <= width + 1, JSON.stringify(metrics))
       }
     }
+
+    await run('typeIn(".chat-history-search input", "Active work")')
+    await frames()
+    assert.equal(await run('document.querySelectorAll(".chat-history-row-tab").length'), 0, 'matching tab and chat titles are shown only once')
+    await run('typeIn(".chat-history-search input", ""); window.failList = true; document.querySelector(".chat-history-toolbar button").click()')
+    await until('!!document.querySelector(".chat-history-more [role=alert]")')
+    assert.equal(await run('(() => { const area = document.querySelector(".chat-history-scroll"); return area.scrollWidth > area.clientWidth })()'), false, 'unbroken error paths must wrap within the pane')
 
     // Verify Cmd+K Quick Search includes closed bookmarked chats and reopens on click
     win.setContentSize(1100, 760)
@@ -226,6 +241,14 @@ async function check() {
     await run('document.querySelector(".search-result").click()')
     await frames()
     assert.deepEqual(await run('openedThreads'), ['saved-1'])
+
+    await run('document.querySelectorAll(".chat-history-filter")[1].click()')
+    await until('document.querySelectorAll(".chat-history-row").length === 2')
+    await run('document.querySelector(".chat-history-row").dispatchEvent(new KeyboardEvent("keydown",{key:"ContextMenu",bubbles:true,cancelable:true}))')
+    await until('document.activeElement.getAttribute("role") === "menuitem"')
+    await run('document.activeElement.click()')
+    await until('document.querySelectorAll(".chat-history-row").length === 1')
+    assert.equal(await run('document.activeElement === document.querySelector(".chat-history-row")'), true, 'removing a filtered bookmark keeps focus in the result list')
 
     console.log('Chat bookmarks browser checks passed at 1100 and 360 pixels')
   } finally {

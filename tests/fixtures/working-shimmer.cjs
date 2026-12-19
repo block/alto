@@ -29,7 +29,7 @@ async function check() {
           ? [{id:'tool:1',kind:'tool',title:'Reading files',content:'One',timestamp:'',status:'completed'},
              {id:'tool:2',kind:'tool',title:'Reading files',content:'Two',timestamp:'',status:'running'}]
           : [{id:'reasoning:1',kind:'reasoning',title:'Thinking',content:state.source,timestamp:'',status:'running'}];
-        flushSync(()=>root.render(<ActivityTimeline items={items} active={state.active} visible={state.visible} waitingFor={state.waitingFor}/>));
+        flushSync(()=>root.render(<ActivityTimeline items={state.items ?? items} active={state.active} visible={state.visible} waitingFor={state.waitingFor}/>));
       };
       window.teardown=()=>flushSync(()=>root.unmount());
       render({});
@@ -114,6 +114,64 @@ async function check() {
     await until("document.querySelector('.activity-title.activity-working-shimmer')!==null")
     await run("render({active:false})")
     assert.equal(await run('pendingTimeouts.size'), 0, 'Finishing work cancels every sweep')
+
+    // A new tool can land while someone is inspecting the previous command.
+    await run(`
+      window.command={id:'cmd',kind:'command',title:'Ran a command',command:'git status',
+        content:'paths/with/a/very/long/name/'.repeat(40)+'\\n'+'line\\n'.repeat(20),timestamp:'',status:'running'};
+      Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});
+      Object.assign(document.getElementById('root').style, {width:'235px', minWidth:0});
+      render({active:true,items:[command]});
+      document.querySelector('.activity-tool-group-summary').focus()
+    `)
+    const press = keyCode => {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode })
+      win.webContents.sendInputEvent({ type: 'char', keyCode: keyCode === 'Enter' ? '\r' : ' ' })
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode })
+    }
+    press('Enter')
+    await until(`document.querySelector('[aria-label="Show full output"]')`)
+    await run(`
+      window.output = document.querySelector('.activity-detail-scroll[aria-label="Output"]')
+      output.scrollTop = 83
+      render({items:[{...command,status:'completed'}, {id:'other',kind:'tool',title:'Used '+'longName'.repeat(20),
+        content:'Next tool',status:'in_progress',timestamp:''}]})
+    `)
+    assert.equal(await run('output.isConnected && output.scrollTop === 83'), true, 'The open result stays mounted and scrolled')
+    assert.equal(await run(`document.querySelectorAll('.activity-working-shimmer').length`), 1, 'Only the current row animates')
+    assert.equal(await run(`document.getElementById('root').scrollWidth`), 235, 'Long labels and output fit a narrow pane')
+    await run(`document.querySelector('[aria-label="Copy command"]').click()`)
+    await until('window.copied === command.command')
+    await run(`document.querySelector('[aria-label="Copy output"]').click()`)
+    await until('window.copied === command.content')
+    await run(`document.querySelector('[aria-label="Show full output"]').click()`)
+    await until('output.clientHeight === output.scrollHeight')
+    await run(`document.querySelector('[aria-label="Collapse output"]').click()`)
+    await until('output.clientHeight < output.scrollHeight')
+    await run(`document.querySelector('.activity-command .activity-tool-heading').focus()`)
+    press('Space')
+    await until('!output.isConnected')
+    // A tool envelope has a readable summary. Identical text in command
+    // output must stay literal, even on older hosts without separate fields.
+    await run(`
+      window.sample=JSON.stringify({type:'mcpToolCall',server:'workspace',tool:'js',
+        arguments:{file:'example.ts'},result:{content:[{type:'text',text:'One result'}]},id:'hidden-metadata'});
+      window.showItem=(id,kind,title,content)=>render({active:false,items:[{id,kind,title,content,timestamp:''}]});
+      showItem('mcp','tool','Used js',sample);
+      document.querySelector('.activity-tool-group-summary').click()
+    `)
+    await until(`document.querySelector('.activity-detail-scroll')`)
+    assert.equal(await run("document.querySelector('.activity-tool-group-summary').textContent"), 'Ran JavaScript')
+    assert.deepEqual(await run("Array.from(document.querySelectorAll('dt'), el => el.textContent)"), ['Server','Tool','Input','Result'])
+    assert.equal(await run("document.querySelector('.activity-detail-fields').textContent.includes('One result')"), true)
+    await run(`document.querySelector('[aria-label="Show raw JSON"]').click()`)
+    await until(`document.querySelector('pre.activity-content')?.textContent===sample`)
+    await run(`
+      showItem('legacy','command','Ran a command',sample);
+      document.querySelector('.activity-tool-group-summary').click()
+    `)
+    await until(`document.querySelector('[aria-label="Copy details"]')`)
+    assert.equal(await run("document.querySelector('pre.activity-content').textContent===sample"), true)
     await run('render({active:true});teardown()')
     assert.equal(await run('pendingTimeouts.size'), 0, 'Unmount cancels every sweep')
     console.log('Working shimmer browser checks passed', JSON.stringify({ wrappedLineHeights: geometry }))

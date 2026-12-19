@@ -1,4 +1,4 @@
-import type { ActivityItem } from './ui/transcript.js'
+import { toolActivityTitle, type ActivityItem } from './ui/activity-presentation.js'
 
 export interface TextMatchOffset {
   start: number
@@ -23,7 +23,7 @@ export interface UnrenderedSearchResult {
 }
 
 const IGNORED_MATCH_SELECTOR = [
-  'button',
+  'button:not(.activity-tool-heading, .activity-tool-group-summary)',
   'svg',
   'script',
   'style',
@@ -31,6 +31,7 @@ const IGNORED_MATCH_SELECTOR = [
   '.activity-copy',
   '.activity-meta',
   '.activity-message-actions',
+  '.activity-detail-toolbar',
   '.activity-response-meta',
   '.code-block-header',
   '.code-block-copy',
@@ -92,11 +93,19 @@ export function stripMarkdownForSearch(source: string): string {
     .replace(/(\*\*|__|\*|_|~~)(?=\S)(.+?)(?<=\S)\1/g, '$2')
 }
 
-export function searchableActivityText(item: ActivityItem): string {
+function searchableContent(item: ActivityItem): string {
+  // Tool output is literal text, including underscores, brackets and paths.
+  if (item.kind === 'tool' || item.kind === 'command') {
+    return item.command ? `${item.command}\n${item.content}` : item.content
+  }
+  return stripMarkdownForSearch(item.content)
+}
+
+export function searchableActivityText(item: ActivityItem, scope: 'all' | 'details' = 'all'): string {
   const parts: string[] = []
-  if (item.content) parts.push(stripMarkdownForSearch(item.content))
-  if (item.kind !== 'user' && item.kind !== 'agent' && item.title) {
-    parts.push(item.title)
+  if (item.content || item.command) parts.push(searchableContent(item))
+  if (scope === 'all' && item.kind !== 'user' && item.kind !== 'agent' && item.title) {
+    parts.push(item.kind === 'tool' || item.kind === 'command' ? toolActivityTitle(item.title) : item.title)
   }
   if (item.files?.length) {
     for (const file of item.files) {
@@ -120,24 +129,42 @@ export function searchableActivityText(item: ActivityItem): string {
   return parts.join('\n')
 }
 
+// For a yes/no check, avoid allocating an offset for every hit in long output.
+export function hasTextMatch(text: string, query: string, caseSensitive: boolean): boolean {
+  return Boolean(query) && (caseSensitive ? text.includes(query) : text.toLowerCase().includes(query.toLowerCase()))
+}
+
+// Only the visible DOM needs offsets. A folded command can contain
+// thousands of matches, and is rescanned while the conversation streams.
+function scanTextMatches(
+  text: string,
+  query: string,
+  caseSensitive: boolean,
+  offsets?: TextMatchOffset[],
+): number {
+  if (!query) return 0
+  const haystack = caseSensitive ? text : text.toLowerCase()
+  const needle = caseSensitive ? query : query.toLowerCase()
+  let count = 0
+  let index = 0
+  while (index <= haystack.length - needle.length) {
+    const found = haystack.indexOf(needle, index)
+    if (found < 0) break
+    offsets?.push({ start: found, end: found + needle.length })
+    count++
+    index = found + needle.length
+  }
+  return count
+}
+
 export function findTextOffsets(
   text: string,
   query: string,
   caseSensitive: boolean,
 ): TextMatchOffset[] {
-  if (!query) return []
-  const haystack = caseSensitive ? text : text.toLowerCase()
-  const needle = caseSensitive ? query : query.toLowerCase()
-  if (!needle) return []
-  const matches: TextMatchOffset[] = []
-  let index = 0
-  while (index <= haystack.length - needle.length) {
-    const found = haystack.indexOf(needle, index)
-    if (found < 0) break
-    matches.push({ start: found, end: found + needle.length })
-    index = found + needle.length
-  }
-  return matches
+  const offsets: TextMatchOffset[] = []
+  scanTextMatches(text, query, caseSensitive, offsets)
+  return offsets
 }
 
 export function countTextMatches(
@@ -145,7 +172,7 @@ export function countTextMatches(
   query: string,
   caseSensitive: boolean,
 ): number {
-  return findTextOffsets(text, query, caseSensitive).length
+  return scanTextMatches(text, query, caseSensitive)
 }
 
 export function nextMatchIndex(
@@ -300,8 +327,8 @@ export function findUnrenderedMatches(
   for (let index = 0; index < firstRenderedTurn; index += 1) {
     const turn = turns[index]!
     for (const item of turn) {
-      if (item.kind !== 'user' && item.kind !== 'agent') continue
-      if (countTextMatches(searchableActivityText(item), query, caseSensitive) > 0) {
+      if (item.kind !== 'user' && item.kind !== 'agent' && item.kind !== 'command' && item.kind !== 'tool') continue
+      if (hasTextMatch(searchableActivityText(item), query, caseSensitive)) {
         earliestUnwindowedActivityId = item.id
         break
       }
@@ -320,9 +347,7 @@ export function findUnrenderedMatches(
     for (const item of turn) {
       const hidden = !renderedActivityIds.has(item.id) || collapsedActivityIds.has(item.id)
       if (!hidden) continue
-      const text = collapsedActivityIds.has(item.id)
-        ? stripMarkdownForSearch(item.content)
-        : searchableActivityText(item)
+      const text = searchableActivityText(item, collapsedActivityIds.has(item.id) ? 'details' : 'all')
       const count = countTextMatches(text, query, caseSensitive)
       if (count > 0) {
         turnMatches += count

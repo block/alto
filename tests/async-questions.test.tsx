@@ -18,6 +18,23 @@ const notification = { method: 'item/completed', params: { threadId: 'chat-one',
 const event: HarnessEvent = { type: 'codex.notification', payload: notification }
 
 describe('asynchronous agent questions', () => {
+  it('keeps old questions answerable without claiming that their turn is still running', () => {
+    const question: ActivityItem = { ...activityFrom(notification)!, questions: [{ title: 'Which panel?', options: ['Composer', 'Sidebar'] }] }
+    const items: ActivityItem[] = [
+      { id: 'first', kind: 'user', title: 'You', content: 'First task', timestamp: '' },
+      question,
+      { id: 'finished', kind: 'agent', title: 'Codex', content: 'Finished', phase: 'final_answer', timestamp: '' },
+      { id: 'next', kind: 'user', title: 'You', content: 'Next task', timestamp: '' },
+      { ...question, id: 'second', turnId: 'turn-two', questions: [{ title: 'Which size?', options: ['Small', 'Large'] }] },
+    ]
+    const session = { snapshot: () => ({ threadId: 'chat-one', turn: { tag: 'running' } }), subscribe: () => () => {} } as unknown as ClientSessionService
+    const html = renderToStaticMarkup(<ActivityTimeline items={items} active session={session} />)
+    expect(html.match(/agent is still working/g)).toHaveLength(1)
+    expect(html).toContain('A question for you')
+    expect(html.indexOf('A question for you')).toBeLessThan(html.indexOf('Next task'))
+    expect(html.match(/<form/g)).toHaveLength(2)
+  })
+
   it.each([false, true])('keeps questions before later activity, including after answering (%s)', (answered) => {
     const question: ActivityItem = { ...activityFrom(notification)!, questions: [{ title: item.text, options: ['Composer', 'Sidebar'] }] }
     const items: ActivityItem[] = [

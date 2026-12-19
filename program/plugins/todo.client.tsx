@@ -34,8 +34,9 @@ function useApply(host: ClientHostService) {
   return { apply, pending, error }
 }
 
-function InlineName({ value, label, save, className = '' }: { value: string; label: string; save(value: string): Promise<boolean>; className?: string }): ReactNode {
+function InlineName({ value, label, save }: { value: string; label: string; save(value: string): Promise<boolean> }): ReactNode {
   const [editing, setEditing] = useState(false), [draft, setDraft] = useState(value)
+  const [refocus, setRefocus] = useState(false)
   const [busy, setBusy] = useState(false)
   const commit = async (): Promise<void> => {
     if (busy) return
@@ -44,10 +45,17 @@ function InlineName({ value, label, save, className = '' }: { value: string; lab
     if (await save(draft)) setEditing(false)
     setBusy(false)
   }
-  return editing ? <input className={'todo-inline-input ' + className} aria-label={label} value={draft} disabled={busy} maxLength={2000} autoFocus
-    onFocus={(event) => event.currentTarget.select()} onChange={(event) => setDraft(event.target.value)} onBlur={() => void commit()}
-    onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void commit() }; if (event.key === 'Escape') { event.preventDefault(); setEditing(false) } }} />
-    : <button type="button" className={'todo-edit-name ' + className} title={label} onClick={() => { setDraft(value); setEditing(true) }}>{value}</button>
+  return editing ? <textarea className="todo-inline-input todo-item-text" rows={1} aria-label={label} value={draft} readOnly={busy} maxLength={2000} autoFocus
+    onFocus={(event) => event.currentTarget.select()} onChange={(event) => setDraft(event.target.value)} onBlur={() => { setRefocus(false); void commit() }}
+    onKeyDown={(event) => {
+      if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+      event.preventDefault()
+      if (busy) return
+      setRefocus(true)
+      if (event.key === 'Escape') setEditing(false)
+      else void commit()
+    }} />
+    : <button type="button" className="todo-edit-name todo-item-text" title={label} autoFocus={refocus} onClick={() => { setDraft(value); setEditing(true) }}>{value}</button>
 }
 
 function ChatLink({ chat, services, apply, itemId }: { chat: TodoChat; services: Services; apply(operation: TodoOperation): Promise<boolean>; itemId?: string }): ReactNode {
@@ -55,6 +63,7 @@ function ChatLink({ chat, services, apply, itemId }: { chat: TodoChat; services:
   const [editing, setEditing] = useState(false), [draft, setDraft] = useState(chat.thread.title)
   const { apply: rename, pending, error: renameError } = useApply(services.host)
   const saving = useRef(false)
+  const options = useRef<HTMLButtonElement>(null)
   const title = chat.thread.title || chat.thread.preview || 'Untitled chat'
   const saveName = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
@@ -66,9 +75,11 @@ function ChatLink({ chat, services, apply, itemId }: { chat: TodoChat; services:
       if (await rename({ type: 'renameChat', threadId: chat.thread.id, text })) setEditing(false)
     } finally { saving.current = false }
   }
-  return <li className="todo-chat">
+  return <li className="todo-chat" onKeyDown={(event) => {
+    if (open && event.key === 'Escape') { event.preventDefault(); setOpen(false); options.current?.focus() }
+  }}>
     {editing ? <form className="todo-chat-rename" onSubmit={(event) => void saveName(event)} onKeyDown={(event) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!pending) setEditing(false) }
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); if (!pending) setEditing(false) }
     }}>
       <MessageSquare size={13} />
       <input className="todo-inline-input" aria-label="Conversation name" value={draft} maxLength={200} disabled={pending} autoFocus
@@ -84,9 +95,9 @@ function ChatLink({ chat, services, apply, itemId }: { chat: TodoChat; services:
           setError('')
         }
         catch (failure) { setError(errorMessage(failure)) }
-      }}><MessageSquare size={13} /><span>{title}</span><ArrowRight size={13} /></button>
+      }}><MessageSquare size={13} /><span title={title}>{title}</span><ArrowRight size={13} /></button>
       <button type="button" className={clientStyles.iconButton + ' todo-row-action'} aria-label={'Rename ' + title} title="Rename conversation" onClick={() => { setOpen(false); setDraft(chat.thread.title); setEditing(true) }}><Pencil size={14} /></button>
-      <button type="button" className={clientStyles.iconButton + ' todo-row-action'} aria-label={'Options for ' + title} aria-expanded={open} onClick={() => setOpen(!open)}><MoreHorizontal size={15} /></button>
+      <button ref={options} type="button" className={clientStyles.iconButton + ' todo-row-action'} aria-label={'Options for ' + title} title="Conversation options" aria-expanded={open} onClick={() => setOpen(!open)}><MoreHorizontal size={15} /></button>
     </>}
     {open && <div className="todo-row-options">
       <button type="button" onClick={() => { setOpen(false); services.move({ threads: [chat.thread] }) }}>Move to…</button>
@@ -108,7 +119,7 @@ function Project({ project, services }: { project: TodoProject; services: Servic
   const add = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
     if (!draft.trim() || pending) return
-    if (await apply({ type: 'addItem', projectId: project.id, text: draft })) setDraft('')
+    if (await apply({ type: 'addItem', projectId: project.id, text: draft })) setDraft((current) => current === draft ? '' : current)
   }
   const completed = project.items.filter((item) => item.done).length
   return <section className={'todo-project' + (project.id === TODO_UNSORTED_ID ? ' todo-unsorted' : '')} aria-label={project.name}>
@@ -123,7 +134,7 @@ function Project({ project, services }: { project: TodoProject; services: Servic
       <ul className="todo-items">{project.items.map((item) => <li key={item.id} className={'todo-item' + (item.done ? ' is-done' : '')}>
         <div className="todo-item-line">
           <label className="todo-checkbox"><input type="checkbox" checked={item.done} disabled={pending} aria-label={'Complete ' + item.text} onChange={(event) => void apply({ type: 'completeItem', itemId: item.id, done: event.target.checked })} /><Check size={12} /></label>
-          <InlineName value={item.text} label={'Edit ' + item.text} className="todo-item-text" save={(text) => apply({ type: 'editItem', itemId: item.id, text })} />
+          <InlineName value={item.text} label={'Edit ' + item.text} save={(text) => apply({ type: 'editItem', itemId: item.id, text })} />
           <button type="button" className={clientStyles.iconButton + ' todo-row-action'} aria-label={'Move ' + item.text} title="Move to project" onClick={() => services.move({ threads: [], item, projectId: project.id })}><ArrowRight size={14} /></button>
           <button type="button" className={clientStyles.iconButton + ' todo-row-action'} disabled={pending} aria-label={'Delete ' + item.text} title="Delete task; keep conversations in history" onClick={() => void apply({ type: 'deleteItem', itemId: item.id })}><X size={14} /></button>
         </div>
@@ -131,7 +142,10 @@ function Project({ project, services }: { project: TodoProject; services: Servic
       </li>)}</ul>
       <ChatLinks chats={project.chats} services={services} apply={apply} />
       <form className="todo-add-item" onSubmit={(event) => void add(event)}>
-        <Plus size={15} /><input ref={input} value={draft} aria-label={'Add a task to ' + project.name} placeholder="Add task…" maxLength={2000} onChange={(event) => setDraft(event.target.value)} />
+        <label>
+          <Plus size={16} />
+          <input ref={input} value={draft} aria-label={'Add a task to ' + project.name} placeholder="Add task…" maxLength={2000} onChange={(event) => setDraft(event.target.value)} />
+        </label>
         {draft.trim() && <button type="submit" className={clientStyles.iconButton} disabled={pending} aria-label={'Save task in ' + project.name}><Check size={15} /></button>}
       </form>
     </div>}
@@ -148,12 +162,14 @@ export function TasksPage({ services, visible }: { services: Services; visible: 
   const activeProjects = document.projects.filter((project) => project.id !== TODO_UNSORTED_ID && (project.items.length || project.chats.length))
   const otherProjects = document.projects.filter((project) => project.id !== TODO_UNSORTED_ID && !project.items.length && !project.chats.length)
   const unsorted = document.projects.find((project) => project.id === TODO_UNSORTED_ID)
+  const noTasks = !activeProjects.length && !unsorted?.items.length && !unsorted?.chats.length
   return <section className={clientStyles.pane + ' todo-pane'} aria-label="Tasks list" onKeyDown={(event) => {
-    if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); services.layout.showPage() }
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.preventDefault(); services.layout.showPage() }
   }}>
     <div className="todo-scroll">
       <div className="todo-content">
         <header className="todo-heading"><div className="todo-title"><CheckSquare size={22} /><h1 ref={heading} tabIndex={-1}>Tasks <span>{total} open</span></h1></div><button type="button" className={clientStyles.iconButton} aria-label="Close Tasks" onClick={() => services.layout.showPage()}><X size={17} /></button></header>
+        {noTasks && <p className="todo-empty-hint">Add a task below or choose “Move to Tasks…” from a chat tab’s menu.</p>}
         <div className="todo-active-projects">
           {activeProjects.map((project) => <Project key={project.id} project={project} services={services} />)}
           {unsorted && <Project key={unsorted.id} project={unsorted} services={services} />}
@@ -219,12 +235,22 @@ function MoveDialog({ request, services, close }: { request: MoveRequest; servic
     }
     close()
   }
-  const valid = document.projects.some((project) => project.id === destination.projectId && (!destination.itemId || project.items.some((item) => item.id === destination.itemId)))
+  const description = request.item?.text ?? request.view?.name ?? (request.threads.length === 1 ? request.threads[0]?.title : request.threads.length + ' chats')
+  const filter = query.trim().toLowerCase()
+  const results = document.projects.flatMap((project) => {
+    const match = project.name.toLowerCase().includes(filter)
+    const items = request.item ? [] : project.items.filter((item) => match || item.text.toLowerCase().includes(filter))
+    return match || items.length ? [{ project, items }] : []
+  })
+  const valid = destination.projectId !== request.projectId && results.some(({ project, items }) =>
+    project.id === destination.projectId && (!destination.itemId || items.some((item) => item.id === destination.itemId)))
+  // Reserve the unfiltered list height so the search field stays still while typing.
+  const rows = document.projects.reduce((count, project) => count + 1 + (request.item ? 0 : project.items.length), 0)
   return <div className={clientStyles.overlayLayer + ' todo-modal-layer'} onPointerDown={(event) => { if (event.target === event.currentTarget && !pending) close() }}>
     <div ref={panel} className={clientStyles.floatingPanel + ' todo-move-dialog'} role="dialog" aria-modal="true" aria-labelledby="todo-move-title"
       onKeyDown={(event) => {
         event.stopPropagation()
-        if (event.key === 'Escape' && !pending) { event.preventDefault(); close() }
+        if (event.key === 'Escape' && !pending && !event.nativeEvent.isComposing) { event.preventDefault(); close() }
         if (event.key === 'Tab') {
           const controls = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)') ?? [])]
           const index = controls.indexOf(window.document.activeElement as HTMLElement)
@@ -233,18 +259,26 @@ function MoveDialog({ request, services, close }: { request: MoveRequest; servic
         }
       }}>
       <header className="todo-move-heading"><h2 id="todo-move-title">{request.item ? 'Move task' : 'Move to Tasks'}</h2><button type="button" disabled={pending} className={clientStyles.iconButton} aria-label="Cancel move" onClick={close}><X size={16} /></button></header>
-      <p className="todo-move-description">{request.item?.text ?? request.view?.name ?? (request.threads.length === 1 ? request.threads[0]?.title : request.threads.length + ' chats')}</p>
-      <input className="todo-search" aria-label="Filter destinations" placeholder="Find a project or task…" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div className="todo-destinations" role="group" aria-label="Destination">
-        {document.projects.map((project) => {
-          const match = project.name.toLowerCase().includes(query.toLowerCase())
-          const items = request.item ? [] : project.items.filter((item) => match || item.text.toLowerCase().includes(query.toLowerCase()))
-          if (!match && !items.length) return null
-          return <div key={project.id} className="todo-destination-project">
-            <button type="button" aria-pressed={destination.projectId === project.id && !destination.itemId} onClick={() => setDestination({ projectId: project.id })}><span>{project.name}</span>{destination.projectId === project.id && !destination.itemId && <Check size={14} />}</button>
-            {items.map((item) => <button type="button" className="todo-destination-item" key={item.id} aria-pressed={destination.itemId === item.id} onClick={() => setDestination({ projectId: project.id, itemId: item.id })}><CheckSquare size={13} /><span>{item.text}</span>{destination.itemId === item.id && <Check size={14} />}</button>)}
+      <p className="todo-move-description" title={description}>{description}</p>
+      <input className="todo-search" aria-label="Filter destinations" placeholder={request.item ? 'Find a project…' : 'Find a project or task…'} value={query} readOnly={pending} onChange={(event) => setQuery(event.target.value)} />
+      <div className="todo-destinations" role="group" aria-label="Destination" data-rows={rows} data-projects={document.projects.length}>
+        {!results.length && <p className="todo-no-results" role="status">{request.item ? 'No matching projects' : 'No matching projects or tasks'}</p>}
+        {results.map(({ project, items }) => (
+          <div key={project.id} className="todo-destination-project">
+            <button type="button" disabled={pending || project.id === request.projectId} aria-pressed={destination.projectId === project.id && !destination.itemId}
+              onClick={() => setDestination({ projectId: project.id })}>
+              <span title={project.name}>{project.name}</span>
+              {project.id === request.projectId ? <small>Current</small> : destination.projectId === project.id && !destination.itemId && <Check size={14} />}
+            </button>
+            {items.map((item) => (
+              <button type="button" className="todo-destination-item" key={item.id} disabled={pending} aria-pressed={destination.itemId === item.id}
+                onClick={() => setDestination({ projectId: project.id, itemId: item.id })}>
+                <CheckSquare size={13} /><span title={item.text}>{item.text}</span>
+                {destination.itemId === item.id && <Check size={14} />}
+              </button>
+            ))}
           </div>
-        })}
+        ))}
       </div>
       {error && <p className="todo-error" role="alert">{error}</p>}
       <footer><button type="button" className={clientStyles.button} disabled={pending} onClick={close}>Cancel</button><button type="button" className={clientStyles.button + ' todo-primary'} disabled={pending || !valid} onClick={() => void move()}>{pending ? 'Saving…' : request.item ? 'Move task' : 'Move chat' + (request.threads.length > 1 ? 's' : '')}</button></footer>

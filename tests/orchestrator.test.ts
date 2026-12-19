@@ -334,12 +334,11 @@ describe('history cache and rendering', () => {
     expect(traceSummaries(html)).toEqual(['2 tool calls · 1 thinking step', 'Thinking', 'Read files', 'Ran a command'])
     expect(html.match(/<details(?:\s|>)/g)).toHaveLength(4)
     expect(html).not.toMatch(/<details[^>]*\bopen(?:[ =>])/)
-    expect(html).toContain('<summary>Thinking</summary><p>Inspect the repository first</p>')
-    expect(html).toContain('<summary>Read files</summary><pre>Repository contents</pre>')
-    expect(html).toContain('<summary>Ran a command</summary><pre>Command output</pre>')
-    expect(html.indexOf('Inspect the repository first')).toBeLessThan(html.indexOf('Repository contents'))
-    expect(html.indexOf('Repository contents')).toBeLessThan(html.indexOf('Command output'))
-    expect(html.indexOf('Command output')).toBeLessThan(html.indexOf('Done'))
+    expect(html).toContain('Inspect the repository first')
+    expect(html.indexOf('Inspect the repository first')).toBeLessThan(html.indexOf('Read files'))
+    expect(html).not.toContain('Repository contents')
+    expect(html).not.toContain('Command output')
+    expect(html.indexOf('Ran a command')).toBeLessThan(html.indexOf('Done'))
   })
   it('keeps trace groups on either side of commentary separate', () => {
     const html = renderMessage({ id: 'commentary', role: 'agent', text: 'Checking the result', tracesBefore: [
@@ -352,7 +351,7 @@ describe('history cache and rendering', () => {
     ] })
     expect(traceSummaries(html)).toEqual(['1 tool call · 1 thinking step', 'Thinking', 'Ran a command', '2 thinking steps · 1 update', 'Thinking', 'Thinking', 'Completed'])
     expect(html.match(/<details(?:\s|>)/g)).toHaveLength(7)
-    expect(html.indexOf('First result')).toBeLessThan(html.indexOf('Checking the result'))
+    expect(html.indexOf('Ran a command')).toBeLessThan(html.indexOf('Checking the result'))
     expect(html.indexOf('Checking the result')).toBeLessThan(html.indexOf('2 thinking steps · 1 update'))
     expect(html.indexOf('Interpret the result')).toBeLessThan(html.indexOf('Choose the next step'))
   })
@@ -361,8 +360,16 @@ describe('history cache and rendering', () => {
       { id: 'command', kind: 'command', title: 'Ran a command', text: 'Command output' },
     ] })
     expect(html.match(/<details(?:\s|>)/g)).toHaveLength(1)
-    expect(html).toContain('<summary>Ran a command</summary><pre>Command output</pre>')
+    expect(traceSummaries(html)).toEqual(['Ran a command'])
+    expect(html).not.toContain('Command output')
     expect(html).not.toContain('tool call')
+  })
+  it('gives saved events with no details a readable non-interactive label', () => {
+    const html = renderMessage({ id: 'reply', role: 'agent', text: 'Done', tracesBefore: [
+      { id: 'child', kind: 'tool', title: 'Used subAgentActivity', text: '' },
+    ] })
+    expect(html).toContain('Subagent activity')
+    expect(html).not.toContain('<details')
   })
   it('renders safe Markdown and opens history instead of a pane', async () => {
     const h = harness()
@@ -376,7 +383,8 @@ describe('history cache and rendering', () => {
     const html = renderMessage(page.messages[1]!)
     expect(html).toContain('<strong>Result</strong>')
     expect(html).not.toContain('<script>')
-    expect(html).toContain('diff output')
+    expect(traceSummaries(html)).toEqual(['Ran a command'])
+    expect(page.messages[1]?.tracesBefore?.[0]?.text).toContain('diff output')
     h.monitor.dispose()
   })
 })

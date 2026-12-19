@@ -2,6 +2,7 @@ import { ChevronRight, ChevronUp, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { clientStyles, type ClientHostService, type ClientUiService } from '../../src/client/plugin-api.js'
 import { uiStyles } from './ui/appearance.js'
+import { navigateButtonMenu } from './ui/menu-navigation.js'
 import type { ClientSessionService } from './session-api.js'
 import type { TurnProgressAccessoryProps } from './turn-progress-api.js'
 import { taskActive, taskStatusLabel, type AgentTask } from './orchestrator-api.js'
@@ -84,7 +85,7 @@ function ChatSubagentProgress({ host, ui, controller, render, threadId }: Omit<S
       if (event.target instanceof Node && !popover.current?.contains(event.target) && !button.current?.contains(event.target)) setOpen(false)
     }
     const escape = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       dismiss()
@@ -103,20 +104,25 @@ function ChatSubagentProgress({ host, ui, controller, render, threadId }: Omit<S
     const element = popover.current
     const anchor = button.current?.closest('.turn-progress-control')
     if (!open || !element || !anchor) return
+    const pane = anchor.closest('.workspace-chat-pane, main')
+    const conversation = pane?.querySelector(':scope > .workspace-pane-conversation, :scope > .conversation-stage') ?? pane
     const place = (): void => {
       const bounds = anchor.getBoundingClientRect()
+      const top = Math.max(0, conversation?.getBoundingClientRect().top ?? 0)
       const width = element.getBoundingClientRect().width
       const gutter = 12
       const left = (bounds.left + bounds.right - width) / 2
       const shift = Math.max(gutter - left, Math.min(0, window.innerWidth - gutter - left - width))
       element.style.setProperty('--subagents-shift', shift + 'px')
-      element.style.setProperty('--subagents-max-height', Math.max(0, bounds.top - gutter * 2) + 'px')
+      element.style.setProperty('--subagents-max-height', bounds.top - top - gutter * 2 + 'px')
     }
     place()
     element.querySelector<HTMLButtonElement>('.turn-subagent-row')?.focus({ preventScroll: true })
     const observer = new ResizeObserver(place)
     observer.observe(anchor)
     observer.observe(element)
+    // Composer growth can move the pill without resizing it.
+    if (conversation) observer.observe(conversation)
     window.addEventListener('resize', place)
     return () => { observer.disconnect(); window.removeEventListener('resize', place) }
   }, [open])
@@ -128,7 +134,7 @@ function ChatSubagentProgress({ host, ui, controller, render, threadId }: Omit<S
     : active
   if (!active.length && !open) return render()
   const label = active.length ? active.length + (active.length === 1 ? ' active subagent' : ' active subagents') : 'Subagent results'
-  const inspect = (task: AgentTask): void => { setOpen(false); controller.inspect(task) }
+  const inspect = (task: AgentTask): void => { dismiss(); controller.inspect(task) }
 
   return render({
     label,
@@ -144,7 +150,7 @@ function ChatSubagentProgress({ host, ui, controller, render, threadId }: Omit<S
         <button className={clientStyles.iconButton} aria-label="Close subagents" type="button" onClick={dismiss}><X size={14} /></button>
       </header>
       {!connected && <p className="turn-subagents-notice" role="status">Reconnecting…</p>}
-      <div className="turn-subagents-list">
+      <div className="turn-subagents-list" onKeyDown={(event) => navigateButtonMenu(event, null, dismiss)}>
         {displayed.map((task) => <button key={task.id} type="button" className={`${uiStyles.row} turn-subagent-row`} title={'View ' + task.title + ' history'} aria-label={task.title + ', ' + taskStatusLabel[task.status] + '. View history'} disabled={!connected} onClick={() => inspect(task)}>
           <span className={'turn-subagent-dot is-' + task.status} aria-hidden="true" />
           <span className="turn-subagent-name">{task.title}</span>

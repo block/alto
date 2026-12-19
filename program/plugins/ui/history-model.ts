@@ -1,6 +1,8 @@
 import type { HarnessEvent, LocalProject, ThreadSummary, ThreadView } from '../../../src/shared/protocol.js'
 import { threadRecencyAt } from '../../../src/shared/protocol.js'
-import { activityFrom, fileChanges, type ActivityItem } from './activity-model.js'
+import { recordAt } from './values.js'
+import { fileChanges } from './activity-model.js'
+import { activityFrom, type ActivityItem } from './activity-presentation.js'
 
 export type HistoryState =
   | { tag: 'ready'; entries: ThreadSummary[] }
@@ -117,11 +119,21 @@ export function activitiesFromThread(view: ThreadView, events: readonly HarnessE
   // has the original item. Replayed IDs can differ from live call IDs, so also
   // accept an unambiguous text match within the same turn.
   const asyncMessages = new Map<string, ActivityItem>()
+  const commands = new Map<string, { command: string; hasOutput: boolean }>()
   for (const event of events) {
     if (event.type !== 'codex.notification' || event.payload.method !== 'item/completed'
       || event.payload.params?.threadId !== view.summary.id) continue
-    const item = event.payload.params?.item
-    if (!item || typeof item !== 'object' || !('delivery' in item) || item.delivery !== 'async') continue
+    const item = recordAt(event.payload.params, 'item')
+    const turnId = event.payload.params.turnId
+    if (item?.type === 'commandExecution' && typeof item.command === 'string'
+      && typeof turnId === 'string' && typeof item.id === 'string') {
+      // History flattens the command and output into one field. Only
+      // recover the invocation from the exact same thread, turn and item.
+      commands.set(`${view.summary.id}:${turnId}:${item.id}`, {
+        command: item.command, hasOutput: typeof item.aggregatedOutput === 'string' && /\S/.test(item.aggregatedOutput),
+      })
+    }
+    if (item?.delivery !== 'async') continue
     const activity = activityFrom(event.payload)
     if (activity) asyncMessages.set(activity.id, activity)
   }
@@ -138,16 +150,20 @@ export function activitiesFromThread(view: ThreadView, events: readonly HarnessE
       ...(asyncMessage.questions ? { questions: asyncMessage.questions } : {}),
     }
 
-    const traceActivities = (traces: NonNullable<typeof message.tracesBefore>): ActivityItem[] => traces.map((trace) => ({
-      id: `${trace.kind}:${trace.id}`,
-      itemId: trace.id.split(':').at(-1) ?? trace.id,
-      kind: trace.kind,
-      title: trace.title,
-      content: trace.text,
-      ...(trace.status ? { status: trace.status } : {}),
-      timestamp: clock(message.createdAt),
-      ...(message.createdAt ? { createdAtMs: message.createdAt * 1_000 } : {}),
-    }))
+    const traceActivities = (traces: NonNullable<typeof message.tracesBefore>): ActivityItem[] => traces.map((trace) => {
+      const invocation = trace.kind === 'command' ? commands.get(trace.id) : undefined
+      return {
+        id: `${trace.kind}:${trace.id}`,
+        itemId: trace.id.split(':').at(-1) ?? trace.id,
+        kind: trace.kind,
+        title: trace.title,
+        ...(invocation ? { command: invocation.command } : {}),
+        content: invocation && !invocation.hasOutput && trace.text === invocation.command.trim() ? '' : trace.text,
+        ...(trace.status ? { status: trace.status } : {}),
+        timestamp: clock(message.createdAt),
+        ...(message.createdAt ? { createdAtMs: message.createdAt * 1_000 } : {}),
+      }
+    })
     const tracesBefore = traceActivities(message.tracesBefore ?? [])
     const tracesAfter = traceActivities(message.tracesAfter ?? [])
     const activity: ActivityItem = {

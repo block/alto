@@ -59,9 +59,13 @@ export async function replyToAsyncQuestion(session: ClientSessionService, thread
   else await session.steer(draft)
 }
 
-export function AsyncQuestionRequest({ item, session }: { item: ActivityItem; session: ClientSessionService }): ReactNode {
+export function AsyncQuestionRequest({ item, session, activeTurn }: {
+  item: ActivityItem
+  session: ClientSessionService
+  activeTurn: boolean
+}): ReactNode {
   const [threadId] = useState(() => item.threadId ?? session.snapshot().threadId)
-  const isWorking = (): boolean => session.snapshot().turn.tag !== 'idle'
+  const isWorking = (): boolean => activeTurn && session.snapshot().turn.tag === 'running'
   const working = useSyncExternalStore(session.subscribe, isWorking, isWorking)
   const key = (threadId ?? '') + ':' + item.id
   const [saved, setSaved] = useState(() => answeredQuestions().find((entry) => entry.key === key))

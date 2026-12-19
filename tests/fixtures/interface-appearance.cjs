@@ -88,6 +88,15 @@ async function check() {
       flushSync(()=>root.render(<App/>));
       window.frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       window.openSettings=()=>flushSync(()=>overlays.open('settings'));
+      window.seedPlugins=()=>{
+        const names=['Interface','Workspace Layout','Code Navigation','Diff Viewer','Code Tour'];
+        state.harness.program.plugins=names.map((name,index)=>({
+          id:'plugin-'+index,name,parentId:index?'plugin-'+(index-1):undefined,
+          description:'A description that wraps in a narrow Settings panel.',enabled:true,effectiveEnabled:true,state:'active'
+        }));
+        browserProgram.diagnostics=[{severity:'error',message:'Failed to import /plugins/'+('abcdef12'.repeat(10))+'.mjs'}];
+        host.command=async()=>{throw Error('Could not activate /plugins/'+('long-file-name'.repeat(8))+'.tsx')};
+      };
       window.openCreator=()=>flushSync(()=>overlays.open('creator'));
       window.setWorkspaceInset=value=>{document.querySelector('.fixture-workspace').style.paddingLeft=value+'px'};
       window.cmdK=()=>flushSync(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',metaKey:true,bubbles:true,cancelable:true})));
@@ -715,6 +724,35 @@ async function check() {
     await assertGeometry('.composer-permission-picker>button', { minHeight: '52px', padding: ['6px', '12px', '6px', '12px'] })
     await run(`key('.composer-permission-trigger','Escape')`)
     assert.ok(await run(`preserved('[data-cordis-composer-editor]','originalEditor')`), 'Every appearance/state update preserves the original Composer draft node')
+
+    await run("seedPlugins();openSettings();nav('Plugins')")
+    await settleGeometry()
+    assert.equal(await run("document.activeElement.getAttribute('aria-label')"), 'Search plugins')
+    await run("input('.plugins-search input','Code Tour');click('.plugin-disclosure')")
+    assert.equal(await run("document.querySelectorAll('.plugin-row').length"), 1, 'Search ancestors can collapse')
+    await run("click('.plugin-disclosure')")
+    assert.equal(await run("document.querySelectorAll('.plugin-row').length"), 5, 'Reopening shows the full matching path')
+    await run("key('.plugins-search input','Escape')")
+    assert.equal(await run("document.querySelector('.plugins-search input').value"), '', 'Escape clears the query and keeps Settings open')
+    assert.equal(await run("document.querySelectorAll('.plugin-row').length"), 1, 'Clearing search restores the original tree')
+    await run("input('.plugins-search input','Code Tour');document.querySelector('.plugin-switch').focus();click('.plugin-switch')")
+    await settleGeometry()
+    assert.ok(await run("document.activeElement.matches('.plugin-switch')"), 'The keyboard returns to the switch after a failed toggle')
+    for (const [width, inset] of [[520, 0], [360, 0], [1100, 550]]) {
+      win.setContentSize(width, 760)
+      await run(`setWorkspaceInset(${inset})`)
+      await settleGeometry()
+      await assertDialogFits('.program-modal')
+      await assertFieldsFit('.program-modal', '.plugin-switch,.plugin-diagnostic,.plugin-problem')
+      assert.ok(await run(`[...document.querySelectorAll('.plugin-row')].every(row=>{
+        const toggle=row.querySelector('.plugin-switch').getBoundingClientRect();
+        return [...row.querySelectorAll('.plugin-identity,.plugin-description')].every(el=>{
+          const box=el.getBoundingClientRect();
+          return el.clientWidth>100 && el.scrollWidth<=el.clientWidth+1 && (box.right<=toggle.left || box.top>=toggle.bottom);
+        });
+      })`), 'Nested plugin names and descriptions clear their switches at ' + width + 'px with inset ' + inset)
+      assert.ok(await run("document.querySelector('.plugin-problem') && [...document.querySelectorAll('.program-modal,.program-modal-content,.plugin-problem,.plugin-diagnostic')].every(el=>el.scrollWidth<=el.clientWidth+1)"), 'Long error paths wrap inside Settings')
+    }
     await run('teardown()')
     assert.deepEqual(await run('styleIds()'), [], 'All fixture-owned styles clean up')
     console.log('Interface appearance browser checks passed')

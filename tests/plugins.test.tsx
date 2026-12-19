@@ -62,6 +62,11 @@ describe('Plugins settings', () => {
       children: children.map(({ plugin: child }) => child.id),
     }))).toEqual([{ id: 'markdown', children: ['code-blocks'] }])
 
+    const [ancestor] = filterPluginTree(tree, 'Code Blocks')
+    expect(ancestor?.contextOnly).toBe(true)
+    expect(ancestor?.children[0]?.contextOnly).toBe(false)
+    expect(filterPluginTree(tree, 'markdown')[0]?.children).toBe(tree[0]?.children)
+
     const html = renderToStaticMarkup(
       <PluginsPanel plugins={plugins} tools={[]} onToggle={async () => undefined} />,
     )

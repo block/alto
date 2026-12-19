@@ -27,7 +27,9 @@ import {
   clampMatchIndex,
   findDomMatches,
   findUnrenderedMatches,
+  hasTextMatch,
   nextMatchIndex,
+  searchableActivityText,
   scrollTargetForMatch,
   selectedSearchSeed,
   type ChatSearchDomMatch,
@@ -44,6 +46,18 @@ import styles from './chat-search.css'
 
 const MATCH_HIGHLIGHT_NAME = 'alto-chat-search-match'
 const CURRENT_HIGHLIGHT_NAME = 'alto-chat-search-current'
+const FOLDED_TOOL = 'button:is(.activity-tool-heading, .activity-tool-group-summary)[aria-expanded="false"]'
+
+function hiddenToolDetails(article: HTMLElement, query: string, caseSensitive: boolean): HTMLButtonElement | null {
+  const toggle = article.querySelector<HTMLButtonElement>(FOLDED_TOOL)
+  if (toggle) return toggle
+  // A readable tool summary may omit an ID or other metadata. Reveal the
+  // original JSON for such a search, leaving visible summary hits alone.
+  const raw = article.querySelector<HTMLButtonElement>('.activity-detail-format[aria-pressed="false"]')
+  if (!raw) return null
+  const summary = article.querySelector('.activity-detail-fields')
+  return hasTextMatch(summary?.textContent ?? '', query, caseSensitive) ? null : raw
+}
 
 const EMPTY_PANE_STATE: PaneChatSearchState = {
   open: false,
@@ -366,7 +380,7 @@ function ActiveChatSearchBar({
         const id = article.dataset.activityId
         if (!id) continue
         renderedIds.add(id)
-        if (article.querySelector('header > button[aria-label="Expand"]')) {
+        if (hiddenToolDetails(article, query, paneState.caseSensitive)) {
           collapsedIds.add(id)
         }
       }
@@ -451,6 +465,14 @@ function ActiveChatSearchBar({
     scrollToConversationPosition(feed, () => {
       if (!feed.contains(match.range.startContainer)) return undefined
       let rect = match.range.getBoundingClientRect()
+      const output = match.range.startContainer.parentElement?.closest<HTMLElement>('.activity-detail-scroll')
+      if (output && output.scrollHeight > output.clientHeight) {
+        const viewport = output.getBoundingClientRect()
+        if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+          output.scrollTop += rect.top - viewport.top + (rect.height - viewport.height) / 2
+          rect = match.range.getBoundingClientRect()
+        }
+      }
       if (rect.width === 0 && rect.height === 0) {
         const article = [...feed.querySelectorAll<HTMLElement>('[data-activity-id]')]
           .find((candidate) => candidate.dataset.activityId === match.activityId)
@@ -489,6 +511,22 @@ function ActiveChatSearchBar({
     if (!feed || !foldedTurns.length) return
     const anchors = new Set(foldedTurns.map((entry) => entry.anchorActivityId))
     const targetIds = new Set(foldedTurns.flatMap((entry) => entry.activityIds))
+    // Only reveal groups containing a result. Keep the count through each
+    // tool so we can check a whole interval without mounting its children.
+    const hits = new Map<string, number>()
+    const detailIds = new Set<string>()
+    let count = 0
+    for (const item of sessionState.activities) {
+      if (item.kind !== 'tool' && item.kind !== 'command') continue
+      if (targetIds.has(item.id)) {
+        count++
+        // A heading match needs the group open, but can leave its output folded.
+        if (hasTextMatch(searchableActivityText(item, 'details'), paneState.query, paneState.caseSensitive)) {
+          detailIds.add(item.id)
+        }
+      }
+      hits.set(item.id, count)
+    }
     const turns = new Set<HTMLElement>()
     for (const article of feed.querySelectorAll<HTMLElement>('[data-activity-id]')) {
       const id = article.dataset.activityId
@@ -502,16 +540,18 @@ function ActiveChatSearchBar({
       let expandedAny = false
       for (const turn of turns) {
         for (const groupSummary of turn.querySelectorAll<HTMLButtonElement>(
-          '.activity-tool-group-summary[aria-expanded="false"]',
+          '[data-first-tool] > .activity-tool-group-summary[aria-expanded="false"]',
         )) {
+          const { firstTool, lastTool } = groupSummary.parentElement!.dataset
+          if (firstTool && lastTool && !targetIds.has(firstTool) && hits.get(firstTool) === hits.get(lastTool)) continue
           groupSummary.click()
           expandedAny = true
         }
       }
       for (const article of feed.querySelectorAll<HTMLElement>('[data-activity-id]')) {
         const id = article.dataset.activityId
-        if (!id || !targetIds.has(id)) continue
-        const toggle = article.querySelector<HTMLButtonElement>('header > button[aria-label="Expand"]')
+        if (!id || !detailIds.has(id)) continue
+        const toggle = hiddenToolDetails(article, paneState.query, paneState.caseSensitive)
         if (toggle) {
           toggle.click()
           expandedAny = true

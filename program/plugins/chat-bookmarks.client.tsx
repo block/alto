@@ -20,7 +20,8 @@ import styles from './chat-bookmarks.css'
 
 export class ChatBookmarksClientService implements ClientChatBookmarksService {
   private readonly listeners = new Set<() => void>()
-  private readonly pending = new Map<string, ChatBookmark | null>()
+  private readonly pending = new Map<string, { value: ChatBookmark | null }>()
+  private lastHostBookmarks: JsonValue | undefined
   private serverBookmarks: ChatBookmark[] = []
   private state: ClientChatBookmarksSnapshot = { revision: 0, bookmarks: [] }
   private readonly unsubscribeHost: () => void
@@ -48,15 +49,12 @@ export class ChatBookmarksClientService implements ClientChatBookmarksService {
     const normalizedTitle = normalizeBookmarkTabTitle(tabTitle)
     const existing = this.state.bookmarks.find((entry) => entry.thread.id === clean.id)
     const nextTabTitle = normalizedTitle ?? existing?.tabTitle
-    if (bookmarked) {
-      this.pending.set(clean.id, {
-        thread: clean,
-        ...(nextTabTitle ? { tabTitle: nextTabTitle } : {}),
-        bookmarkedAt: existing?.bookmarkedAt ?? Date.now(),
-      })
-    } else {
-      this.pending.set(clean.id, null)
-    }
+    const pending = { value: bookmarked ? {
+      thread: clean,
+      ...(nextTabTitle ? { tabTitle: nextTabTitle } : {}),
+      bookmarkedAt: existing?.bookmarkedAt ?? Date.now(),
+    } : null }
+    this.pending.set(clean.id, pending)
     this.rebuild(true)
     try {
       const response = await this.host.call(CHAT_BOOKMARKS_SET, {
@@ -65,14 +63,21 @@ export class ChatBookmarksClientService implements ClientChatBookmarksService {
         thread: clean as unknown as JsonValue,
         ...(normalizedTitle ? { tabTitle: normalizedTitle } : {}),
       })
-      if (this.disposed) return
+      // A fast second toggle can already have replaced this optimistic edit.
+      if (this.disposed || this.pending.get(clean.id) !== pending) return
       if (isRecord(response) && Array.isArray(response.bookmarks)) {
-        this.serverBookmarks = parseChatBookmarksList(response.bookmarks)
+        // Acknowledgements and host snapshots can arrive in either order.
+        // Commit only this edit, leaving concurrent changes to other chats intact.
+        const saved = response.bookmarks.find(entry =>
+          isRecord(entry) && isRecord(entry.thread) && entry.thread.id === clean.id)
+        const confirmed = saved && parseChatBookmarksList([saved])[0]
+        this.serverBookmarks = this.serverBookmarks.filter(entry => entry.thread.id !== clean.id)
+        if (confirmed) this.serverBookmarks.push(confirmed)
       }
       this.pending.delete(clean.id)
       this.rebuild(true)
     } catch (error) {
-      if (!this.disposed) {
+      if (!this.disposed && this.pending.get(clean.id) === pending) {
         this.pending.delete(clean.id)
         this.rebuild(true)
         this.syncFromHost(true)
@@ -98,6 +103,9 @@ export class ChatBookmarksClientService implements ClientChatBookmarksService {
   private syncFromHost(notify: boolean): void {
     if (this.disposed) return
     const raw = this.host.snapshot().snapshot?.extensions[CHAT_BOOKMARKS_STATE]
+    // Unrelated streaming updates retain the same immutable extension value.
+    if (this.lastHostBookmarks === raw) return
+    this.lastHostBookmarks = raw
     const next = parseChatBookmarksList(raw)
     if (sameBookmarks(this.serverBookmarks, next) && !this.pending.size) return
     this.serverBookmarks = next
@@ -106,7 +114,7 @@ export class ChatBookmarksClientService implements ClientChatBookmarksService {
 
   private rebuild(notify: boolean): void {
     const merged = new Map(this.serverBookmarks.map((entry) => [entry.thread.id, entry]))
-    for (const [threadId, override] of this.pending) {
+    for (const [threadId, { value: override }] of this.pending) {
       if (override === null) merged.delete(threadId)
       else merged.set(threadId, override)
     }
@@ -127,6 +135,11 @@ function sameBookmarks(left: readonly ChatBookmark[], right: readonly ChatBookma
       && entry.thread.id === other.thread.id
       && entry.thread.title === other.thread.title
       && entry.thread.updatedAt === other.thread.updatedAt
+      && entry.thread.preview === other.thread.preview
+      && entry.thread.cwd === other.thread.cwd
+      && entry.thread.projectId === other.thread.projectId
+      && entry.thread.providerId === other.thread.providerId
+      && entry.thread.gitInfo?.branch === other.thread.gitInfo?.branch
       && entry.tabTitle === other.tabTitle
       && entry.bookmarkedAt === other.bookmarkedAt
   })
