@@ -11,26 +11,26 @@
   min-height: 0;
   flex: 1 1 0;
   overflow: hidden;
-  background: #525659;
+  background: light-dark(#525659, var(--canvas));
 }
 
 .pdf-viewer-native-surface {
   width: 100%;
   height: 100%;
-  background: #525659;
+  background: inherit;
 }
 
 .pdf-viewer-native-surface > p {
   margin: 0;
   padding: 28px;
-  color: white;
+  color: light-dark(white, var(--ui-text-secondary));
   font-size: 12px;
 }
 
 .activity-markdown .file-citation[data-file-link-handler="pdf-viewer"] {
   gap: 5px;
   padding: 0;
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -41,7 +41,7 @@
 }
 
 .activity-markdown .file-citation[data-file-link-handler="pdf-viewer"]:hover {
-  color: var(--accent-bright);
+  color: light-dark(var(--accent-bright), var(--ui-action, var(--accent)));
   border-color: transparent;
   background: transparent;
 }
@@ -62,7 +62,7 @@
   justify-content: center;
   gap: 8px;
   padding: 28px;
-  color: rgba(255, 255, 255, 0.72);
+  color: light-dark(rgba(255, 255, 255, 0.72), var(--ui-text-secondary));
   font-size: 13px;
   text-align: center;
 }
@@ -74,12 +74,12 @@
   padding: var(--space-1) var(--space-3);
   border: 0;
   border-radius: var(--ui-control-radius);
-  color: white;
+  color: light-dark(white, var(--ui-text-strong));
   background: rgba(255, 255, 255, 0.1);
   cursor: pointer;
 }
 
-.pdf-viewer-unavailable strong { color: white; font-size: 13px; }
+.pdf-viewer-unavailable strong { color: light-dark(white, var(--ui-text-strong)); font-size: 13px; }
 .pdf-viewer-unavailable span { max-width: 300px; }
 
 @keyframes pdf-viewer-spin { to { transform: rotate(360deg); } }

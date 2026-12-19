@@ -61,10 +61,10 @@ describe('client style contract', () => {
     const css = await readFile(themeCssUrl, 'utf8')
     const darkTheme = css.match(/html\[data-alto-theme='dark'\]\s*\{([^}]*)\}/)?.[1]
 
-    expect(darkTheme).toContain('--bg: #181a20;')
-    expect(darkTheme).toContain('--canvas: #1d2027;')
-    expect(darkTheme).toContain('--panel-solid: #262931;')
-    expect(darkTheme).toContain('--text: #c8ccd8;')
+    expect(darkTheme).toContain('--bg: #060709;')
+    expect(darkTheme).toContain('--canvas: #101117;')
+    expect(darkTheme).toContain('--panel-solid: #191b23;')
+    expect(darkTheme).toContain('--text: #d3d7e1;')
     expect(darkTheme).toContain('--text-strong: #eceef4;')
   })
 
@@ -92,7 +92,9 @@ describe('client style contract', () => {
 
     expect(sharedTheme).toContain('ALTO_SHARED_CODE_THEMES.light,')
     expect(sharedTheme).toContain('ALTO_SHARED_CODE_THEMES.dark,')
-    expect(themeCss).toMatch(/html\[data-alto-code-theme\]\[data-alto-theme\]\s*\{[^}]*--code-block-background: var\(--panel-soft\);[^}]*--code-block-text: var\(--text\);/s)
+    const sharedPalette = themeCss.match(/html\[data-alto-code-theme\]\[data-alto-theme\]\s*\{([^}]*)\}/)?.[1]
+    expect(sharedPalette).toMatch(/--code-block-background: light-dark\(\s*var\(--panel-soft\),[^;]*var\(--canvas\)/)
+    expect(sharedPalette).toContain('--code-block-text: var(--text);')
     expect(themeCss).toContain('--diffs-addition-color-override: var(--code-block-diff-inserted);')
     expect(themeCss).toContain('--diffs-deletion-color-override: var(--code-block-diff-deleted);')
     expect(themeCss).toContain('--diffs-modified-color-override: var(--code-block-function);')

@@ -62,7 +62,7 @@
 .agent-task[open] .agent-task-title { white-space: normal; overflow-wrap: anywhere; }
 .agent-task-state { font-size: var(--type-supporting); color: var(--ui-text-secondary); white-space: nowrap; }
 .agent-task-status, .agent-task-chevron { flex-shrink: 0; color: var(--ui-text-secondary); }
-.agent-task-status.is-working, .agent-task-status.is-starting { color: var(--accent); }
+.agent-task-status.is-working, .agent-task-status.is-starting { color: var(--ui-accent-ink, var(--accent)); }
 .agent-task-status.is-done { color: var(--green); }
 .agent-task-status.is-failed { color: var(--red); }
 .agent-task-status.is-waiting, .agent-task-status.is-unknown { color: var(--yellow); }

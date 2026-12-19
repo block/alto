@@ -25,7 +25,9 @@
   --line-reading: 1.58;
   --ui-text: var(--text);
   --ui-text-strong: var(--text-strong);
-  --ui-text-secondary: color-mix(in srgb, var(--text) 72%, var(--muted));
+  --ui-text-secondary: light-dark(
+    color-mix(in srgb, var(--text) 72%, var(--muted)),
+    color-mix(in srgb, var(--text-strong) 32%, var(--muted)));
   --ui-surface: var(--panel-solid);
   --ui-surface-inset: var(--canvas);
   --ui-border: var(--border);
@@ -33,10 +35,11 @@
   --ui-control-fill: color-mix(in srgb, currentColor 5%, transparent);
   --ui-control-border: color-mix(in srgb, var(--ui-border) 78%, transparent);
   --ui-control-border-hover: color-mix(in srgb, var(--border-strong) 85%, transparent);
-  --ui-hover: color-mix(in srgb, currentColor 8%, transparent);
-  --ui-pressed: color-mix(in srgb, currentColor 13%, transparent);
-  --ui-selected: color-mix(in srgb, currentColor 11%, transparent);
-  --ui-segment-active: light-dark(var(--ui-surface), color-mix(in srgb, white 11%, var(--ui-surface)));
+  /* Dark hover and selection should remain distinct even on muted icons. */
+  --ui-hover: light-dark(color-mix(in srgb, currentColor 8%, transparent), color-mix(in srgb, var(--text-strong) 7%, transparent));
+  --ui-pressed: light-dark(color-mix(in srgb, currentColor 13%, transparent), color-mix(in srgb, var(--text-strong) 15%, transparent));
+  --ui-selected: light-dark(color-mix(in srgb, currentColor 11%, transparent), color-mix(in srgb, var(--text-strong) 12%, transparent));
+  --ui-segment-active: light-dark(var(--ui-surface), color-mix(in srgb, white 14%, var(--ui-surface)));
   --ui-segment-border: light-dark(color-mix(in srgb, var(--ui-border) 75%, transparent), color-mix(in srgb, white 10%, transparent));
   --ui-control-radius: var(--radius-pill);
   --ui-row-radius: var(--radius-row);
@@ -63,7 +66,13 @@
   --ui-scrim: light-dark(color-mix(in srgb, var(--text-strong) 14%, transparent), color-mix(in srgb, black 42%, transparent));
   --ui-action: light-dark(
     oklch(from var(--accent) clamp(0.35, l, 0.52) c h),
-    oklch(from var(--accent) clamp(0.72, l, 0.84) c h));
+    oklch(from var(--accent) clamp(0.76, l, 0.84) min(c, 0.15) h));
+  /* Preserve the chosen accent for surfaces. Small glyphs and links need
+     more lightness on dark glass, including with a saturated custom accent. */
+  --ui-link-ink: color-mix(in srgb, var(--ui-action) 68%, var(--text));
+  --ui-accent-ink: light-dark(var(--accent), var(--ui-link-ink));
+  --ui-addition-ink: light-dark(var(--green), oklch(from var(--green) max(l, 0.73) c h));
+  --ui-deletion-ink: light-dark(var(--red), oklch(from var(--red) max(l, 0.75) min(c, 0.15) h));
   --ui-on-action: light-dark(white, color-mix(in srgb, black 94%, var(--accent)));
   --ui-action-hover: color-mix(in srgb, var(--ui-action) 92%, light-dark(black, white));
   --ui-action-pressed: color-mix(in srgb, var(--ui-action) 84%, light-dark(black, white));
@@ -72,9 +81,12 @@
     oklch(from var(--danger) clamp(0.72, l, 0.84) c h));
   /* Focus belongs to the control's edge, independently of the accent action. */
   --ui-focus: color-mix(in srgb, var(--ui-text-strong) 72%, var(--ui-surface));
-  --ui-switch-off: color-mix(in srgb, var(--text) 22%, transparent);
+  /* Keep the thumb the same color throughout the track's transition. */
+  --ui-switch-off: light-dark(
+    color-mix(in srgb, var(--text) 22%, transparent),
+    color-mix(in srgb, var(--text-strong) 44%, var(--canvas)));
   --ui-switch-on: var(--ui-action);
-  --ui-switch-thumb: var(--ui-surface);
+  --ui-switch-thumb: light-dark(var(--ui-surface), var(--bg));
   --button-font-size: var(--ui-size);
   --button-font-weight: var(--ui-weight);
   /* Existing primitives resolve through the same roles during migration. */

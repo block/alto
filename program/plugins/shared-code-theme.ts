@@ -23,13 +23,13 @@ const lightFallbackColors = {
 } as const
 
 const darkFallbackColors = {
-  foreground: '#d2d6e2',
-  background: '#262931',
-  comment: '#858c9d',
+  foreground: '#d3d7e1',
+  background: '#101117',
+  comment: '#979dab',
   string: '#72c8a7',
   constant: '#e4ad6d',
   keyword: '#e879dc',
-  parameter: '#d2d6e2',
+  parameter: '#d3d7e1',
   function: '#76a7ff',
   'string-expression': '#72c8a7',
   punctuation: '#aeb5c7',

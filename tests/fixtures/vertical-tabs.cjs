@@ -844,7 +844,7 @@ async function check() {
           const label = theme + ': ' + name + ' ' + orientation
           const glass = await material()
           assertNativeMaterial(glass, label)
-          const materialAlpha = theme === 'dark' ? .78 : .54
+          const materialAlpha = theme === 'dark' ? .985 : .54
           assert.ok(Math.abs(glass.root.alpha - materialAlpha) < .01, label + ': glass uses the theme backing while remaining translucent')
           assert.equal(glass.root.image, 'none', label + ': accent wash adds no gradient')
           if (nativeColor) assert.deepEqual(glass.root.rgba, nativeColor, label + ': both orientations share one tinted material')
@@ -1128,6 +1128,25 @@ async function check() {
         await run(`outerTheme.setMode(${JSON.stringify(theme)});outerTheme.setChrome('alto');outerTheme.resetOuterPane()`)
         await finishMotion()
         const baseline = await innerAppearance()
+        if (theme === 'dark') {
+          const frame = (await material()).root
+          const canvas = await run("getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()")
+          const channels = canvas.slice(1).match(/../g).map(pair => parseInt(pair, 16))
+          for (const desktop of [0, 255]) {
+            const composited = channels.map((_, i) => Math.round(frame.rgba[i] * frame.alpha + desktop * (1 - frame.alpha)))
+            assert.ok(channels.every((value, i) => composited[i] < value), label + ': automatic frame stays darker than the chat over desktop ' + desktop)
+          }
+          // The glass style is remembered while Solid is selected.
+          for (const style of ['matte', 'tinted']) {
+            await run(`outerTheme.setOuterPane({material:'glass',style:'${style}',background:'#000000'})`)
+            await finishMotion()
+            assert.deepEqual((await material()).root.rgba.slice(0, 3), [0, 0, 0], style + ': custom black wins over the computed tint')
+            await run("outerTheme.setOuterPane({material:'solid'})")
+            await finishMotion()
+            assert.deepEqual((await material()).root.rgba, [0, 0, 0, 255], style + ': Solid overrides the saved glass style')
+          }
+          await run("outerTheme.resetOuterPane()")
+        }
         await run("outerTheme.setChrome('black')")
         await finishMotion()
         assert.deepEqual(await run('outerTheme.snapshot().outerPane'), { material: 'glass', style: 'native', background: null, text: null, texture: 'auto' }, label + ': Black comes from the theme without changing the outer choices')

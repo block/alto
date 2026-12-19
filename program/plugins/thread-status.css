@@ -24,7 +24,7 @@
 }
 
 .thread-status-indicator.finished {
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
 }
 
 .thread-status-indicator.finished > i {

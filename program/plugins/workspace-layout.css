@@ -227,7 +227,7 @@ html[data-desktop-platform="darwin"] .workspace-tabbar {
 .workspace-tab.is-active .workspace-tab-close,
 .workspace-tab-close:focus-visible { opacity: 1; }
 .workspace-tab-close:hover {
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   background: var(--accent-soft);
 }
 
@@ -241,7 +241,7 @@ html[data-desktop-platform="darwin"] .workspace-tabbar {
 }
 
 .workspace-tab-add:hover {
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   background: var(--accent-soft);
 }
 
@@ -431,6 +431,10 @@ html[data-alto-theme='dark'] .workspace-layout-root {
 .workspace-split-divider::after { position: absolute; content: ''; inset: -5px; }
 .workspace-split-divider:hover,
 .workspace-split-divider:focus-visible { background: color-mix(in srgb, var(--accent) 46%, var(--border)); }
+html[data-alto-theme='dark'] .workspace-split-divider {
+  &:hover { background: color-mix(in srgb, var(--ui-accent-ink, var(--accent)) 55%, var(--border)); }
+  &:focus-visible { background: var(--ui-accent-ink, var(--ui-focus)); }
+}
 .is-resizing-workspace-pane { cursor: col-resize; user-select: none; }
 .is-resizing-workspace-rows { cursor: row-resize; }
 
@@ -683,8 +687,17 @@ html[data-alto-theme='dark'] .workspace-layout-root {
 .workspace-thread-option small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-thread-option strong { font-size: 12px; font-weight: 520; }
 .workspace-thread-option small { color: var(--muted); font-size: 10.5px; }
-.workspace-thread-option > svg { flex: 0 0 auto; color: var(--accent); }
+.workspace-thread-option > svg { flex: 0 0 auto; color: var(--ui-accent-ink, var(--accent)); }
 .workspace-thread-empty { padding: 10px 8px; color: var(--muted); font-size: 11px; }
+
+/* Previews sit on both the menu surface and the selected row fill. */
+html[data-alto-theme='dark'] .workspace-thread-picker {
+  & button > svg { color: var(--ui-accent-ink, var(--ui-action)); }
+  & .workspace-thread-option strong { color: var(--ui-text-strong); }
+  & :is(.workspace-thread-option small, .workspace-thread-empty) {
+    color: color-mix(in srgb, var(--ui-text-strong) 80%, transparent);
+  }
+}
 
 .workspace-pane-kind-backdrop {
   position: fixed;
@@ -770,7 +783,7 @@ html[data-alto-theme='dark'] .workspace-layout-root {
   background: color-mix(in srgb, var(--accent-soft) 44%, transparent);
 }
 
-.workspace-pane-kind-options > button > svg { color: var(--dim); stroke-width: 1.5; }
+.workspace-pane-kind-options > button > svg { color: light-dark(var(--dim), var(--ui-text-secondary)); stroke-width: 1.5; }
 .workspace-pane-kind-options > button > span { min-width: 0; overflow: hidden; }
 .workspace-pane-kind-options strong { overflow: hidden; color: var(--text); font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 

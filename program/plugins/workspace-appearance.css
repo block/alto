@@ -36,8 +36,7 @@
 /* Dark glass keeps enough backing to stay legible over bright windows while
    still allowing subtle native vibrancy through. */
 html[data-alto-theme='dark'] .workspace-layout-root {
-  --workspace-chrome-neutral: color-mix(in srgb, var(--workspace-surface-sheet) 55%, var(--bg));
-  --workspace-surface-chrome: var(--alto-outer-default-background, color-mix(in srgb, var(--accent) 8%, var(--workspace-chrome-neutral)));
+  --workspace-surface-chrome: var(--alto-outer-default-background, color-mix(in srgb, var(--accent) 4%, var(--workspace-chrome-neutral)));
   --workspace-material-tint: color-mix(in srgb, var(--workspace-surface-chrome) 78%, transparent);
   --workspace-chrome-ink: var(--text-strong);
   --workspace-chrome-ink-muted: var(--text);
@@ -48,16 +47,20 @@ html[data-alto-theme='dark'] .workspace-layout-root {
   --workspace-chrome: var(--workspace-surface-chrome);
 }
 
+/* A light desktop otherwise lifts the dark title bar and sidebar above the
+   chat canvas. Keep custom glass and Tinted at their chosen translucency. */
+html[data-alto-theme='dark']:where(:not([data-alto-outer-background='custom'])) .workspace-layout-root {
+  --workspace-material-tint: color-mix(in srgb, var(--workspace-surface-chrome) 98.5%, transparent);
+}
+
 /* Clean neutral matte: minimal translucency and quiet slate contrast. */
 html[data-alto-outer-style='matte'] .workspace-layout-root {
   --workspace-surface-chrome: var(--alto-outer-default-background, color-mix(in srgb, var(--accent) 2%, var(--workspace-chrome-neutral)));
   --workspace-material-tint: color-mix(in srgb, var(--workspace-surface-chrome) 92%, transparent);
 }
 
-html[data-alto-theme='dark'][data-alto-outer-style='matte'] .workspace-layout-root {
-  --workspace-chrome-neutral: var(--bg);
-  --workspace-surface-chrome: var(--alto-outer-default-background, color-mix(in srgb, var(--accent) 2%, var(--workspace-chrome-neutral)));
-  --workspace-material-tint: color-mix(in srgb, var(--workspace-surface-chrome) 97%, transparent);
+html:where([data-alto-theme='dark'])[data-alto-outer-style='matte'] .workspace-layout-root {
+  --workspace-material-tint: color-mix(in srgb, var(--workspace-surface-chrome) 99%, transparent);
 }
 
 /* Clearer tinted glass: deliberate chromatic wash at higher clarity. */
@@ -69,7 +72,8 @@ html[data-alto-outer-style='tinted'] .workspace-layout-root {
   --workspace-control-pressed: color-mix(in srgb, var(--panel-solid) 80%, transparent);
 }
 
-html[data-alto-theme='dark'][data-alto-outer-style='tinted'] .workspace-layout-root {
+html:where([data-alto-theme='dark'])[data-alto-outer-style='tinted'] .workspace-layout-root {
+  --workspace-chrome-neutral: color-mix(in srgb, var(--workspace-surface-sheet) 55%, var(--bg));
   --workspace-surface-chrome: var(--alto-outer-default-background, color-mix(in srgb, var(--accent) 14%, var(--workspace-chrome-neutral)));
   --workspace-material-tint: color-mix(in srgb, var(--workspace-surface-chrome) 72%, transparent);
   --workspace-control-hover: color-mix(in srgb, white 9%, transparent);
@@ -85,11 +89,13 @@ html[data-alto-outer-background='custom'] .workspace-layout-root {
 
 html[data-alto-outer-material='solid'] .workspace-layout-root {
   --workspace-material-tint: var(--workspace-surface-chrome);
+  --workspace-content-accent-ink: var(--ui-accent-ink, var(--accent));
 }
 
 html[data-alto-outer-material='solid'] :is(.workspace-tabbar, .vertical-tab-rail),
 html[data-alto-outer-material='solid'] .workspace-body[data-tab-orientation='vertical'] :is(.workspace-pane-header, .alto-pane-header):not(.workspace-split-vertical:not(.is-fullscreen-second) > .workspace-split-second *) {
   --accent: var(--alto-outer-accent, var(--alto-theme-accent));
+  --ui-accent-ink: var(--alto-outer-accent, var(--workspace-content-accent-ink));
 }
 
 html[data-alto-outer-material='solid'] .workspace-layout-root .thread-status-indicator.finished > i {
@@ -98,6 +104,7 @@ html[data-alto-outer-material='solid'] .workspace-layout-root .thread-status-ind
 
 html[data-alto-outer-material='solid'] :is(.workspace-tabbar, .vertical-tab-rail, .workspace-pane-header, .alto-pane-header) :is([role='menu'], [role='dialog'], .alto-floating-panel) {
   --accent: var(--alto-theme-accent);
+  --ui-accent-ink: var(--workspace-content-accent-ink);
 }
 
 html[data-alto-outer-text='custom'] .workspace-layout-root {
@@ -211,7 +218,7 @@ html[data-alto-outer-text='custom'] .workspace-layout-root {
   --ui-pressed: var(--workspace-control-pressed);
 }
 
-.workspace-layout-root :is(.workspace-pane-actions button, .pane-tab-close, .pane-tab-new, .canvas-dock-button):not(.primary, .danger):hover:not(:disabled) {
+.workspace-layout-root :is(.workspace-pane-actions button, .pane-tab-close, .pane-tab-new, .canvas-dock-button):not(.primary, .danger):where(:hover:not(:disabled)) {
   color: var(--ui-text);
   background: var(--workspace-control-hover);
 }

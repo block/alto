@@ -17,8 +17,8 @@
 
 .markdown-viewer-rendered-editor.is-editing {
   cursor: text;
-  caret-color: var(--accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+  caret-color: var(--ui-accent-ink, var(--accent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-accent-ink, var(--accent)) 18%, transparent);
 }
 
 .markdown-viewer-rendered-editor.is-editing .markdown-viewer-document {
@@ -123,7 +123,7 @@
 .activity-markdown .file-citation[data-file-link-handler="markdown-viewer"] {
   gap: 5px;
   padding: 0;
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -134,7 +134,7 @@
 }
 
 .activity-markdown .file-citation[data-file-link-handler="markdown-viewer"]:hover {
-  color: var(--accent-bright);
+  color: light-dark(var(--accent-bright), var(--ui-action, var(--accent)));
   border-color: transparent;
   background: transparent;
 }

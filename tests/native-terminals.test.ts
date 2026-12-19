@@ -13,8 +13,9 @@ describe('native terminal boundary', () => {
   it('builds native terminal palettes from the resolved Alto theme', () => {
     expect(defaultGhosttyConfiguration('light', '#2563eb')).toContain('background = #f2f3f6')
     const dark = defaultGhosttyConfiguration('dark', '#2563eb')
-    expect(dark).toContain('background = #1d2027')
-    expect(dark).toContain('foreground = #c8ccd8')
+    expect(dark).toContain('background = #101117')
+    expect(dark).toContain('cursor-text = #101117')
+    expect(dark).toContain('foreground = #d3d7e1')
     expect(dark).toContain('palette = 5=#2563eb')
   })
 

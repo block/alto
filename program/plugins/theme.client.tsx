@@ -134,9 +134,9 @@ function paletteColor(property: string, fallback: string): string {
 }
 
 function outerPaneColors(theme: ThemePreference, resolved: ResolvedThemeMode) {
-  const background = paletteColor('--alto-chrome-bg', resolved === 'dark' ? '#181a20' : '#eef0f3')
-  const canvas = paletteColor('--alto-chrome-canvas', resolved === 'dark' ? '#1d2027' : '#f2f3f6')
-  const panel = paletteColor('--alto-chrome-panel', resolved === 'dark' ? '#262931' : '#f8f9fb')
+  const background = paletteColor('--alto-chrome-bg', resolved === 'dark' ? '#060709' : '#eef0f3')
+  const canvas = paletteColor('--alto-chrome-canvas', resolved === 'dark' ? '#101117' : '#f2f3f6')
+  const panel = paletteColor('--alto-chrome-panel', resolved === 'dark' ? '#191b23' : '#f8f9fb')
   const defaultBackground = resolveDefaultOuterPaneBackground(theme.accent, resolved, background, canvas, panel, theme.outerPane.style)
   return { ...resolveOuterPaneColors(theme, defaultBackground), defaultBackground }
 }
@@ -269,7 +269,7 @@ export class ThemeController {
     const resolved = resolveThemeMode(this.preference.mode, this.media.matches)
     const { background, text, defaultBackground } = outerPaneColors(this.preference, resolved)
     root.style.setProperty('--alto-outer-default-background', defaultBackground)
-    const contentSurface = paletteColor('--alto-chrome-canvas', resolved === 'dark' ? '#181a20' : '#f2f3f6')
+    const contentSurface = paletteColor('--alto-chrome-canvas', resolved === 'dark' ? '#101117' : '#f2f3f6')
     // Retain the independent glass preference; solid mode has one color seed.
     const solidColor = outerPane.material === 'solid' ? background : null
     root.style.setProperty('--alto-theme-accent', solidColor ? resolveAccentColor(solidColor, contentSurface) : this.preference.accent)
@@ -539,7 +539,7 @@ function ThemeSettings({ controller }: { controller: ThemeController }): ReactNo
               >Automatic</button>
               <ThemeColorPicker
                 label="Outer pane text color"
-                value={outerColors.text ?? (theme.resolved === 'dark' ? '#c8ccd8' : '#353a4e')}
+                value={outerColors.text ?? (theme.resolved === 'dark' ? '#d3d7e1' : '#353a4e')}
                 onChange={(text) => controller.setOuterPane({ text })}
               />
             </div>

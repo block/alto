@@ -18,7 +18,7 @@
   white-space: normal;
 }
 .source-review-comment > p { flex: 1 1 auto; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.source-review-comment-state { display: grid; flex: none; place-items: center; width: var(--control-icon); height: var(--control-icon); border-radius: var(--radius-pill); color: var(--accent); background: var(--accent-soft); }
+.source-review-comment-state { display: grid; flex: none; place-items: center; width: var(--control-icon); height: var(--control-icon); border-radius: var(--radius-pill); color: var(--ui-accent-ink, var(--accent)); background: var(--accent-soft); }
 .source-review-comment-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); }
 .source-review-comment-actions button {
   display: grid;

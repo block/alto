@@ -120,7 +120,7 @@ html[data-alto-theme='dark'] [data-group-color] {
 }
 .workspace-tab-group-statuses { gap: var(--space-2); }
 .workspace-tab-group-status-item { gap: calc(var(--space-1) / 2); }
-.workspace-tab-group-status-item[data-status='finished'] { color: var(--accent); }
+.workspace-tab-group-status-item[data-status='finished'] { color: var(--ui-accent-ink, var(--accent)); }
 .workspace-tabs .workspace-tab-group-label:has(> .workspace-tab-group-status:not(:empty)) {
   /* The grid already reserves the action column; shared tab padding needs
      only its outer inset, even when the appearance stylesheet loads later. */

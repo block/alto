@@ -37,21 +37,21 @@ background-opacity = 1
 export function defaultGhosttyConfiguration(mode: 'light' | 'dark', accent = '#7c3aed'): string {
   const palette = mode === 'dark'
     ? `
-background = #1d2027
-foreground = #c8ccd8
+background = #101117
+foreground = #d3d7e1
 cursor-color = #b9becd
-cursor-text = #1d2027
-selection-background = #3b3f4d
+cursor-text = #101117
+selection-background = #34344b
 selection-foreground = #eceef4
-palette = 0=#1a1c22
+palette = 0=#060709
 palette = 1=#df7b85
 palette = 2=#74b995
 palette = 3=#c7a261
 palette = 4=#76a7ff
 palette = 5=${accent}
 palette = 6=#68b7c5
-palette = 7=#c8ccd8
-palette = 8=#747b8d
+palette = 7=#d3d7e1
+palette = 8=#8992a6
 palette = 9=#ef929d
 palette = 10=#86cba5
 palette = 11=#d8b472

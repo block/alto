@@ -20,8 +20,10 @@
     color-mix(in srgb, white 18%, transparent));
   --ui-glass-control-lighting: linear-gradient(180deg,
     color-mix(in srgb, var(--ui-glass-control-highlight) 35%, transparent), transparent 40%);
-  --ui-glass-progress-elevation: 0 1px 2px rgba(28, 32, 44, 0.035), 0 8px 24px rgba(28, 32, 44, 0.05);
-  --ui-glass-floating-elevation: 0 5px 16px rgba(39, 43, 58, 0.11), 0 1px 3px rgba(39, 43, 58, 0.06);
+  --ui-glass-progress-elevation: 0 1px 2px light-dark(rgba(28, 32, 44, 0.035), rgba(0, 0, 0, 0.18)),
+    0 8px 24px light-dark(rgba(28, 32, 44, 0.05), rgba(0, 0, 0, 0.22));
+  --ui-glass-floating-elevation: 0 5px 16px light-dark(rgba(39, 43, 58, 0.11), rgba(0, 0, 0, 0.24)),
+    0 1px 3px light-dark(rgba(39, 43, 58, 0.06), rgba(0, 0, 0, 0.14));
   --ui-panel-shadow: var(--ui-glass-raised), var(--shadow-popover);
   --ui-dialog-shadow: var(--ui-glass-raised), var(--shadow-modal);
 }
@@ -68,7 +70,7 @@
     color-mix(in srgb, white 26%, transparent),
     color-mix(in srgb, white 4%, transparent));
   --ui-composer-glass-lighting: linear-gradient(180deg, var(--ui-composer-glass-light), transparent 34%);
-  --composer-placeholder-ink: light-dark(#9298a9, #808696);
+  --composer-placeholder-ink: light-dark(#9298a9, var(--muted));
   background: var(--ui-composer-glass-tone);
   box-shadow: var(--ui-glass-raised), var(--composer-resting-shadow);
 }
@@ -148,7 +150,8 @@
   background-color: transparent;
 
   &:where(:hover) { background-color: var(--ui-glass-control-hover); }
-  &:where(:hover:active) { background-color: var(--ui-glass-control-pressed); }
+  &:where([aria-expanded='true'], [aria-pressed='true']) { background-color: var(--ui-selected); }
+  &:where(:active) { background-color: var(--ui-glass-control-pressed); }
 }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {

@@ -109,10 +109,10 @@ const PIERRE_SOURCE_STYLES = `
   }
   /* The gutter add-comment button overhangs the code by design; inset the code so it stays readable. */
   [data-file] [data-line] { padding-inline-start: 1lh; }
-  /* The add-comment button uses the app accent rather than the library's blue. */
+  /* Keep the gutter action legible with both bright and dark custom accents. */
   [data-file] [data-utility-button] {
-    color: var(--accent-text);
-    background-color: var(--accent);
+    color: var(--ui-on-action, var(--accent-text));
+    background-color: var(--ui-action, var(--accent));
   }
 
 `

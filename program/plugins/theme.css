@@ -18,24 +18,26 @@ html[data-alto-theme='light'] { color-scheme: light; }
 
 html[data-alto-theme='dark'] {
   color-scheme: dark;
-  color: #c8ccd8;
-  background: #181a20;
-  --bg: #181a20;
-  --canvas: #1d2027;
-  --sidebar: rgba(24, 27, 34, 0.9);
-  --sidebar-material: rgba(28, 31, 39, 0.8);
-  --panel: rgba(37, 40, 49, 0.86);
-  --panel-solid: #262931;
-  --panel-raised: #23262e;
-  --panel-soft: #2d3039;
+  color: var(--text);
+  background: #060709;
+  --bg: #060709;
+  --canvas: #101117;
+  --sidebar: rgba(6, 7, 9, 0.9);
+  --sidebar-material: rgba(6, 7, 9, 0.8);
+  --panel: rgba(25, 27, 35, 0.86);
+  --panel-solid: #191b23;
+  --panel-raised: #161820;
+  --panel-soft: #20222c;
   --border: rgba(223, 227, 239, 0.15);
   --border-soft: rgba(223, 227, 239, 0.09);
   --border-strong: rgba(223, 227, 239, 0.24);
   --pane-divider: rgba(223, 227, 239, 0.11);
-  --muted: #989eae;
-  --dim: #747b8d;
-  --text: #c8ccd8;
+  --muted: #9ca4b7;
+  --dim: #8992a6;
+  --text: #d3d7e1;
   --text-strong: #eceef4;
+  --composer-surface: var(--panel-solid);
+  --shadow-segment-active: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.24);
   --green: #74b995;
   --red: #df7b85;
   --yellow: #c7a261;
@@ -44,15 +46,15 @@ html[data-alto-theme='dark'] {
   --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.3), 0 16px 36px rgba(0, 0, 0, 0.34);
   --shadow-modal: 0 10px 28px rgba(0, 0, 0, 0.38), 0 28px 68px rgba(0, 0, 0, 0.5);
   --shadow-chat: 0 0 0 1px rgba(255, 255, 255, 0.055), 0 3px 10px rgba(0, 0, 0, 0.24), 0 14px 34px rgba(0, 0, 0, 0.32);
-  --header-cluster: rgba(36, 39, 48, 0.84);
+  --header-cluster: rgba(25, 27, 35, 0.84);
   --header-cluster-border: rgba(255, 255, 255, 0.07);
   --header-cluster-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 7px 20px rgba(0, 0, 0, 0.14);
-  --code-block-background: #262931;
+  --code-block-background: color-mix(in srgb, var(--canvas) 75%, var(--bg));
   --code-block-border: rgba(223, 227, 239, 0.09);
   --code-block-text: #d2d6e2;
   --code-block-muted: #9299ab;
   --code-block-hover: rgba(255, 255, 255, 0.055);
-  --code-block-comment: #858c9d;
+  --code-block-comment: #979dab;
   --code-block-punctuation: #aeb5c7;
   --code-block-keyword: #e879dc;
   --code-block-function: #76a7ff;
@@ -71,13 +73,13 @@ html[data-alto-theme='dark'] {
 }
 
 html[data-alto-theme='dark'] .shell-kernel {
-  --bg: #181a20 !important;
-  --canvas: #1d2027 !important;
-  --panel: rgba(37, 40, 49, 0.86) !important;
-  --panel-solid: #262931 !important;
-  --text: #c8ccd8 !important;
+  --bg: #060709 !important;
+  --canvas: #101117 !important;
+  --panel: rgba(25, 27, 35, 0.86) !important;
+  --panel-solid: #191b23 !important;
+  --text: #d3d7e1 !important;
   --text-strong: #eceef4 !important;
-  --muted: #989eae !important;
+  --muted: #9ca4b7 !important;
   --border: rgba(223, 227, 239, 0.15) !important;
   --border-soft: rgba(223, 227, 239, 0.09) !important;
 }
@@ -109,14 +111,8 @@ html[data-alto-theme-plugin='active'][data-alto-chrome-theme][data-alto-theme='d
   background: var(--panel-soft);
 }
 
-html[data-alto-theme='dark'] .activity-reasoning,
-html[data-alto-theme='dark'] .activity-command,
-html[data-alto-theme='dark'] .activity-tool,
-html[data-alto-theme='dark'] .composer-inline-code-block,
-html[data-alto-theme-plugin='active'][data-alto-chrome-theme][data-alto-theme='dark'] .activity-reasoning,
-html[data-alto-theme-plugin='active'][data-alto-chrome-theme][data-alto-theme='dark'] .activity-command,
-html[data-alto-theme-plugin='active'][data-alto-chrome-theme][data-alto-theme='dark'] .activity-tool,
-html[data-alto-theme-plugin='active'][data-alto-chrome-theme][data-alto-theme='dark'] .composer-inline-code-block {
+/* Let the transcript remove the card fill from inline activity rows. */
+html[data-alto-theme='dark'] :is(.activity-reasoning, .activity-command, .activity-tool, .composer-inline-code-block) {
   background: color-mix(in srgb, var(--panel-soft) 82%, transparent);
 }
 
@@ -334,15 +330,16 @@ html[data-alto-chrome-theme='black'][data-alto-theme='light'] {
 
 html[data-alto-chrome-theme='alto'][data-alto-theme='dark'],
 html[data-alto-chrome-theme='black'][data-alto-theme='dark'] {
-  --alto-chrome-bg: #181a20;
-  --alto-chrome-canvas: #1d2027;
-  --alto-chrome-panel: #262931;
-  --alto-chrome-raised: #23262e;
-  --alto-chrome-soft: #2d3039;
-  --alto-chrome-text: #c8ccd8;
+  --alto-chrome-bg: #060709;
+  --alto-chrome-sidebar: var(--alto-chrome-bg);
+  --alto-chrome-canvas: #101117;
+  --alto-chrome-panel: #191b23;
+  --alto-chrome-raised: #161820;
+  --alto-chrome-soft: #20222c;
+  --alto-chrome-text: #d3d7e1;
   --alto-chrome-strong: #eceef4;
-  --alto-chrome-muted: #989eae;
-  --alto-chrome-dim: #747b8d;
+  --alto-chrome-muted: #9ca4b7;
+  --alto-chrome-dim: #8992a6;
 }
 
 html[data-alto-chrome-theme='paper'][data-alto-theme='light'] {
@@ -368,8 +365,8 @@ html[data-alto-chrome-theme='paper'][data-alto-theme='dark'] {
   --alto-chrome-soft: #333333;
   --alto-chrome-text: #ffffff;
   --alto-chrome-strong: #ffffff;
-  --alto-chrome-muted: #999999;
-  --alto-chrome-dim: #666666;
+  --alto-chrome-muted: #9e9e9e;
+  --alto-chrome-dim: #8a8a8a;
   --alto-chrome-border: #333333;
   --alto-chrome-border-soft: color-mix(in srgb, #333333 72%, transparent);
   --alto-chrome-border-strong: #666666;
@@ -396,7 +393,7 @@ html[data-alto-chrome-theme='graphite'][data-alto-theme='dark'] {
   --alto-chrome-text: #c9c9ce;
   --alto-chrome-strong: #eeeeef;
   --alto-chrome-muted: #95959d;
-  --alto-chrome-dim: #717179;
+  --alto-chrome-dim: #8b8b91;
 }
 
 html[data-alto-chrome-theme='ink'][data-alto-theme='light'] {
@@ -420,7 +417,7 @@ html[data-alto-chrome-theme='ink'][data-alto-theme='dark'] {
   --alto-chrome-text: #c9ccd2;
   --alto-chrome-strong: #f0f1f3;
   --alto-chrome-muted: #9297a1;
-  --alto-chrome-dim: #6d737e;
+  --alto-chrome-dim: #828891;
 }
 
 /* Standard developer color themes (Light + Dark pairs). */
@@ -447,8 +444,8 @@ html[data-alto-chrome-theme='catppuccin'][data-alto-theme='dark'] {
   --alto-chrome-soft: #313244;
   --alto-chrome-text: #cdd6f4;
   --alto-chrome-strong: #eef2ff;
-  --alto-chrome-muted: #9399b2;
-  --alto-chrome-dim: #6c7086;
+  --alto-chrome-muted: #989db5;
+  --alto-chrome-dim: #8b8e9f;
   --alto-chrome-green: #a6e3a1;
   --alto-chrome-red: #f38ba8;
   --alto-chrome-yellow: #f9e2af;
@@ -477,8 +474,8 @@ html[data-alto-chrome-theme='tokyo-night'][data-alto-theme='dark'] {
   --alto-chrome-soft: #292e42;
   --alto-chrome-text: #c0caf5;
   --alto-chrome-strong: #e4ebff;
-  --alto-chrome-muted: #8691bc;
-  --alto-chrome-dim: #565f89;
+  --alto-chrome-muted: #8d97c0;
+  --alto-chrome-dim: #858caa;
   --alto-chrome-green: #9ece6a;
   --alto-chrome-red: #f7768e;
   --alto-chrome-yellow: #e0af68;
@@ -507,8 +504,8 @@ html[data-alto-chrome-theme='rose-pine'][data-alto-theme='dark'] {
   --alto-chrome-soft: #312d47;
   --alto-chrome-text: #e0def4;
   --alto-chrome-strong: #f5f4ff;
-  --alto-chrome-muted: #908caa;
-  --alto-chrome-dim: #6e6a86;
+  --alto-chrome-muted: #9b98b2;
+  --alto-chrome-dim: #8e8ba0;
   --alto-chrome-green: #9ccfd8;
   --alto-chrome-red: #eb6f92;
   --alto-chrome-yellow: #f6c177;
@@ -535,10 +532,10 @@ html[data-alto-chrome-theme='solarized'][data-alto-theme='dark'] {
   --alto-chrome-panel: #073642;
   --alto-chrome-raised: #04303c;
   --alto-chrome-soft: #0c3f4d;
-  --alto-chrome-text: #93a1a1;
+  --alto-chrome-text: #bcc4c4;
   --alto-chrome-strong: #eee8d5;
-  --alto-chrome-muted: #839496;
-  --alto-chrome-dim: #586e75;
+  --alto-chrome-muted: #9ba9aa;
+  --alto-chrome-dim: #8c9ca0;
   --alto-chrome-green: #859900;
   --alto-chrome-red: #dc322f;
   --alto-chrome-yellow: #b58900;
@@ -567,8 +564,8 @@ html[data-alto-chrome-theme='gruvbox'][data-alto-theme='dark'] {
   --alto-chrome-soft: #3c3836;
   --alto-chrome-text: #ebdbb2;
   --alto-chrome-strong: #fbf1c7;
-  --alto-chrome-muted: #a89984;
-  --alto-chrome-dim: #7c6f64;
+  --alto-chrome-muted: #b0a390;
+  --alto-chrome-dim: #a0978f;
   --alto-chrome-green: #b8bb26;
   --alto-chrome-red: #fb4934;
   --alto-chrome-yellow: #fabd2f;
@@ -597,8 +594,8 @@ html[data-alto-chrome-theme='nord'][data-alto-theme='dark'] {
   --alto-chrome-soft: #3b4252;
   --alto-chrome-text: #d8dee9;
   --alto-chrome-strong: #eceff4;
-  --alto-chrome-muted: #9aa5b8;
-  --alto-chrome-dim: #6c778c;
+  --alto-chrome-muted: #a8b2c2;
+  --alto-chrome-dim: #9fa7b4;
   --alto-chrome-green: #a3be8c;
   --alto-chrome-red: #bf616a;
   --alto-chrome-yellow: #ebcb8b;
@@ -625,10 +622,10 @@ html[data-alto-chrome-theme='one'][data-alto-theme='dark'] {
   --alto-chrome-panel: #2f343f;
   --alto-chrome-raised: #2c313b;
   --alto-chrome-soft: #353b47;
-  --alto-chrome-text: #abb2bf;
+  --alto-chrome-text: #bfc5ce;
   --alto-chrome-strong: #e6edf3;
-  --alto-chrome-muted: #868d9b;
-  --alto-chrome-dim: #5c6370;
+  --alto-chrome-muted: #a2a8b2;
+  --alto-chrome-dim: #989da5;
   --alto-chrome-green: #98c379;
   --alto-chrome-red: #e06c75;
   --alto-chrome-yellow: #e5c07b;
@@ -658,7 +655,7 @@ html[data-alto-chrome-theme='github'][data-alto-theme='dark'] {
   --alto-chrome-text: #d0d7de;
   --alto-chrome-strong: #f0f6fc;
   --alto-chrome-muted: #8b949e;
-  --alto-chrome-dim: #6e7681;
+  --alto-chrome-dim: #7c848d;
   --alto-chrome-green: #3fb950;
   --alto-chrome-red: #f85149;
   --alto-chrome-yellow: #d29922;
@@ -687,8 +684,8 @@ html[data-alto-chrome-theme='dracula'][data-alto-theme='dark'] {
   --alto-chrome-soft: #383b4d;
   --alto-chrome-text: #f8f8f2;
   --alto-chrome-strong: #ffffff;
-  --alto-chrome-muted: #9ba4c4;
-  --alto-chrome-dim: #6272a4;
+  --alto-chrome-muted: #9fa8c7;
+  --alto-chrome-dim: #919dbf;
   --alto-chrome-green: #50fa7b;
   --alto-chrome-red: #ff5555;
   --alto-chrome-yellow: #f1fa8c;
@@ -717,8 +714,8 @@ html[data-alto-chrome-theme='flexoki'][data-alto-theme='dark'] {
   --alto-chrome-soft: #282726;
   --alto-chrome-text: #cecdc3;
   --alto-chrome-strong: #f2f0e5;
-  --alto-chrome-muted: #878580;
-  --alto-chrome-dim: #575653;
+  --alto-chrome-muted: #92918c;
+  --alto-chrome-dim: #8b8a88;
   --alto-chrome-green: #879a39;
   --alto-chrome-red: #d14d41;
   --alto-chrome-yellow: #d0a215;
@@ -729,8 +726,8 @@ html[data-alto-theme-plugin='active'][data-alto-chrome-theme] {
   background: var(--alto-chrome-bg);
   --bg: var(--alto-chrome-bg);
   --canvas: var(--alto-chrome-canvas);
-  --sidebar: color-mix(in srgb, var(--alto-chrome-panel) 90%, transparent);
-  --sidebar-material: color-mix(in srgb, var(--alto-chrome-panel) 66%, transparent);
+  --sidebar: color-mix(in srgb, var(--alto-chrome-sidebar, var(--alto-chrome-panel)) 90%, transparent);
+  --sidebar-material: color-mix(in srgb, var(--alto-chrome-sidebar, var(--alto-chrome-panel)) 66%, transparent);
   --panel: color-mix(in srgb, var(--alto-chrome-panel) 84%, transparent);
   --panel-solid: var(--alto-chrome-panel);
   --panel-raised: var(--alto-chrome-raised);
@@ -753,7 +750,7 @@ html[data-alto-theme-plugin='active'][data-alto-chrome-theme] {
 html[data-alto-theme-plugin='active'][data-alto-chrome-theme] .shell-kernel {
   --bg: var(--alto-chrome-bg) !important;
   --canvas: var(--alto-chrome-canvas) !important;
-  --sidebar: color-mix(in srgb, var(--alto-chrome-panel) 90%, transparent) !important;
+  --sidebar: color-mix(in srgb, var(--alto-chrome-sidebar, var(--alto-chrome-panel)) 90%, transparent) !important;
   --panel: color-mix(in srgb, var(--alto-chrome-panel) 84%, transparent) !important;
   --panel-solid: var(--alto-chrome-panel) !important;
   --panel-raised: var(--alto-chrome-raised) !important;
@@ -768,8 +765,8 @@ html[data-alto-theme-plugin='active'][data-alto-chrome-theme] .shell-kernel {
   --pane-divider: color-mix(in srgb, var(--alto-chrome-text) 10%, transparent) !important;
 }
 
-/* These variables are consumed directly by Prism and by Alto's custom Pierre
-   theme, keeping chat code, source files, code tours, and diffs synchronized. */
+/* Prism and Pierre share syntax colors. Chrome and syntax presets can be
+   mixed, so dark tokens must also work on the lightest dark code surface. */
 html[data-alto-code-theme='alto'][data-alto-theme='light'] {
   --code-block-background: #e5e6ec;
   --code-block-text: #4d536b;
@@ -788,10 +785,10 @@ html[data-alto-code-theme='alto'][data-alto-theme='light'] {
 }
 
 html[data-alto-code-theme='alto'][data-alto-theme='dark'] {
-  --code-block-background: #262931;
+  --code-block-background: #101117;
   --code-block-text: #d2d6e2;
   --code-block-muted: #9299ab;
-  --code-block-comment: #858c9d;
+  --code-block-comment: #979dab;
   --code-block-punctuation: #aeb5c7;
   --code-block-keyword: #e879dc;
   --code-block-function: #76a7ff;
@@ -826,14 +823,14 @@ html[data-alto-code-theme='github'][data-alto-theme='dark'] {
   --code-block-background: #24292e;
   --code-block-text: #e1e4e8;
   --code-block-muted: #6a737d;
-  --code-block-comment: #6a737d;
+  --code-block-comment: #979ea5;
   --code-block-punctuation: #d1d5da;
-  --code-block-keyword: #f97583;
+  --code-block-keyword: #f97683;
   --code-block-function: #b392f0;
   --code-block-class: #b392f0;
   --code-block-string: #9ecbff;
   --code-block-number: #79b8ff;
-  --code-block-operator: #f97583;
+  --code-block-operator: #f97683;
   --code-block-variable: #ffab70;
   --code-block-property: #79b8ff;
   --code-block-regex: #dbedff;
@@ -860,17 +857,17 @@ html[data-alto-code-theme='nord'][data-alto-theme='dark'] {
   --code-block-background: #242933;
   --code-block-text: #d8dee9;
   --code-block-muted: #8993a5;
-  --code-block-comment: #7f899b;
+  --code-block-comment: #959eac;
   --code-block-punctuation: #aeb7c7;
-  --code-block-keyword: #81a1c1;
+  --code-block-keyword: #83a3c2;
   --code-block-function: #88c0d0;
-  --code-block-class: #b48ead;
+  --code-block-class: #b895b2;
   --code-block-string: #a3be8c;
-  --code-block-number: #d08770;
-  --code-block-operator: #81a1c1;
+  --code-block-number: #d38f79;
+  --code-block-operator: #83a3c2;
   --code-block-variable: #d8dee9;
   --code-block-property: #ebcb8b;
-  --code-block-regex: #d08770;
+  --code-block-regex: #d38f79;
 }
 
 html[data-alto-code-theme='catppuccin'][data-alto-theme='light'] {
@@ -894,7 +891,7 @@ html[data-alto-code-theme='catppuccin'][data-alto-theme='dark'] {
   --code-block-background: #1e1e2e;
   --code-block-text: #cdd6f4;
   --code-block-muted: #9399b2;
-  --code-block-comment: #6c7086;
+  --code-block-comment: #9a9cac;
   --code-block-punctuation: #bac2de;
   --code-block-keyword: #cba6f7;
   --code-block-function: #89b4fa;
@@ -928,7 +925,7 @@ html[data-alto-code-theme='tokyo-night'][data-alto-theme='dark'] {
   --code-block-background: #1a1b26;
   --code-block-text: #c0caf5;
   --code-block-muted: #8691bc;
-  --code-block-comment: #565f89;
+  --code-block-comment: #969cb6;
   --code-block-punctuation: #a9b1d6;
   --code-block-keyword: #bb9af7;
   --code-block-function: #7aa2f7;
@@ -962,17 +959,17 @@ html[data-alto-code-theme='rose-pine'][data-alto-theme='dark'] {
   --code-block-background: #1f1d2e;
   --code-block-text: #e0def4;
   --code-block-muted: #908caa;
-  --code-block-comment: #6e6a86;
-  --code-block-punctuation: #908caa;
-  --code-block-keyword: #31748f;
+  --code-block-comment: #9d9bad;
+  --code-block-punctuation: #a09db6;
+  --code-block-keyword: #7ba6b7;
   --code-block-function: #ebbcba;
   --code-block-class: #9ccfd8;
   --code-block-string: #f6c177;
-  --code-block-number: #eb6f92;
-  --code-block-operator: #908caa;
+  --code-block-number: #ed7c9b;
+  --code-block-operator: #a09db6;
   --code-block-variable: #e0def4;
   --code-block-property: #c4a7e7;
-  --code-block-regex: #eb6f92;
+  --code-block-regex: #ed7c9b;
 }
 
 html[data-alto-code-theme='solarized'][data-alto-theme='light'] {
@@ -996,17 +993,17 @@ html[data-alto-code-theme='solarized'][data-alto-theme='dark'] {
   --code-block-background: #002b36;
   --code-block-text: #93a1a1;
   --code-block-muted: #839496;
-  --code-block-comment: #586e75;
-  --code-block-punctuation: #839496;
-  --code-block-keyword: #859900;
-  --code-block-function: #268bd2;
-  --code-block-class: #b58900;
-  --code-block-string: #2aa198;
-  --code-block-number: #d33682;
-  --code-block-operator: #859900;
-  --code-block-variable: #93a1a1;
-  --code-block-property: #268bd2;
-  --code-block-regex: #cb4b16;
+  --code-block-comment: #91a0a4;
+  --code-block-punctuation: #93a2a3;
+  --code-block-keyword: #97a825;
+  --code-block-function: #5aa7dd;
+  --code-block-class: #c09b26;
+  --code-block-string: #49afa7;
+  --code-block-number: #e380b0;
+  --code-block-operator: #97a825;
+  --code-block-variable: #94a2a2;
+  --code-block-property: #5aa7dd;
+  --code-block-regex: #dd8b68;
 }
 
 html[data-alto-code-theme='gruvbox'][data-alto-theme='light'] {
@@ -1030,16 +1027,16 @@ html[data-alto-code-theme='gruvbox'][data-alto-theme='dark'] {
   --code-block-background: #282828;
   --code-block-text: #ebdbb2;
   --code-block-muted: #a89984;
-  --code-block-comment: #928374;
+  --code-block-comment: #a79b8e;
   --code-block-punctuation: #d5c4a1;
-  --code-block-keyword: #fb4934;
+  --code-block-keyword: #fc7767;
   --code-block-function: #8ec07c;
   --code-block-class: #fabd2f;
   --code-block-string: #b8bb26;
-  --code-block-number: #d3869b;
+  --code-block-number: #d58a9e;
   --code-block-operator: #fe8019;
-  --code-block-variable: #83a598;
-  --code-block-property: #83a598;
+  --code-block-variable: #85a79a;
+  --code-block-property: #85a79a;
   --code-block-regex: #fe8019;
 }
 
@@ -1064,16 +1061,16 @@ html[data-alto-code-theme='one'][data-alto-theme='dark'] {
   --code-block-background: #282c34;
   --code-block-text: #abb2bf;
   --code-block-muted: #868d9b;
-  --code-block-comment: #5c6370;
+  --code-block-comment: #999da5;
   --code-block-punctuation: #abb2bf;
-  --code-block-keyword: #c678dd;
+  --code-block-keyword: #cb85e0;
   --code-block-function: #61afef;
   --code-block-class: #e5c07b;
   --code-block-string: #98c379;
   --code-block-number: #d19a66;
   --code-block-operator: #56b6c2;
-  --code-block-variable: #e06c75;
-  --code-block-property: #e06c75;
+  --code-block-variable: #e5838a;
+  --code-block-property: #e5838a;
   --code-block-regex: #56b6c2;
 }
 
@@ -1098,7 +1095,7 @@ html[data-alto-code-theme='dracula'][data-alto-theme='dark'] {
   --code-block-background: #282a36;
   --code-block-text: #f8f8f2;
   --code-block-muted: #9ba4c4;
-  --code-block-comment: #6272a4;
+  --code-block-comment: #919dbf;
   --code-block-punctuation: #f8f8f2;
   --code-block-keyword: #ff79c6;
   --code-block-function: #50fa7b;
@@ -1108,7 +1105,7 @@ html[data-alto-code-theme='dracula'][data-alto-theme='dark'] {
   --code-block-operator: #ff79c6;
   --code-block-variable: #f8f8f2;
   --code-block-property: #ffb86c;
-  --code-block-regex: #ff5555;
+  --code-block-regex: #ff7373;
 }
 
 html[data-alto-code-theme='flexoki'][data-alto-theme='light'] {
@@ -1132,17 +1129,17 @@ html[data-alto-code-theme='flexoki'][data-alto-theme='dark'] {
   --code-block-background: #1c1b1a;
   --code-block-text: #cecdc3;
   --code-block-muted: #878580;
-  --code-block-comment: #575653;
-  --code-block-punctuation: #878580;
-  --code-block-keyword: #879a39;
-  --code-block-function: #da702c;
+  --code-block-comment: #9d9d9b;
+  --code-block-punctuation: #a19f9b;
+  --code-block-keyword: #96a752;
+  --code-block-function: #e18a52;
   --code-block-class: #d0a215;
-  --code-block-string: #3aa99f;
-  --code-block-number: #8b7ec8;
-  --code-block-operator: #ce5d97;
-  --code-block-variable: #4385be;
-  --code-block-property: #4385be;
-  --code-block-regex: #d14d41;
+  --code-block-string: #47afa5;
+  --code-block-number: #a298d3;
+  --code-block-operator: #da85b0;
+  --code-block-variable: #73a4cf;
+  --code-block-property: #73a4cf;
+  --code-block-regex: #e0877f;
 }
 
 html[data-alto-code-theme='muted'][data-alto-theme='light'] {
@@ -1166,7 +1163,7 @@ html[data-alto-code-theme='muted'][data-alto-theme='dark'] {
   --code-block-background: #20232a;
   --code-block-text: #d0d3dc;
   --code-block-muted: #858c9c;
-  --code-block-comment: #777e8f;
+  --code-block-comment: #979daa;
   --code-block-punctuation: #a0a6b5;
   --code-block-keyword: #9aa1b1;
   --code-block-function: #e0e3ea;
@@ -1182,15 +1179,16 @@ html[data-alto-code-theme='muted'][data-alto-theme='dark'] {
 html[data-alto-code-theme][data-alto-theme] {
   /* Syntax presets own token colors. Viewer surfaces stay integrated with the
      selected chrome palette instead of importing an upstream theme's canvas. */
-  --code-block-background: var(--panel-soft);
+  --code-block-background: light-dark(
+    var(--panel-soft), color-mix(in srgb, var(--canvas) 75%, var(--bg)));
   --code-block-border: var(--border-soft);
   --code-block-text: var(--text);
   --code-block-muted: var(--muted);
   --code-block-hover: var(--floating-row-hover);
   --code-block-diff-meta: var(--code-block-muted);
-  --code-block-diff-deleted: var(--red);
+  --code-block-diff-deleted: var(--ui-deletion-ink, var(--red));
   --code-block-diff-deleted-bg: color-mix(in srgb, var(--red) 11%, transparent);
-  --code-block-diff-inserted: var(--green);
+  --code-block-diff-inserted: var(--ui-addition-ink, var(--green));
   --code-block-diff-inserted-bg: color-mix(in srgb, var(--green) 11%, transparent);
 
   /* Pierre must read semantic colors directly. Shiki represents CSS-variable
@@ -1214,6 +1212,14 @@ html[data-alto-code-theme][data-alto-theme] {
   --diffs-token-inserted: var(--code-block-diff-inserted);
   --diffs-token-deleted: var(--code-block-diff-deleted);
   --diffs-token-changed: var(--code-block-property);
+}
+
+/* Pierre blends these colors into the line a second time, more strongly in
+   the gutter. Keep the selected line visible across light and dark accents. */
+html[data-alto-theme='dark'] :is(.source-viewer-code, .diff-viewer-code) {
+  --diffs-bg-selection-override: color-mix(in srgb, var(--ui-action, var(--accent)) 44%, var(--canvas));
+  --diffs-bg-selection-number-override: color-mix(in srgb, var(--ui-action, var(--accent)) 34%, var(--canvas));
+  --diffs-bg-hover-override: var(--diffs-bg-selection-override);
 }
 
 .theme-mode-picker button:active:not(:disabled) { background: var(--ui-pressed); }

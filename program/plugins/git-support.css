@@ -29,9 +29,9 @@
   stroke-width: 1.5;
 }
 
-.git-thread-menu-details .is-passing { color: var(--success); }
-.git-thread-menu-details .is-pending { color: var(--accent); }
-.git-thread-menu-details .is-failing { color: var(--danger); }
+.git-thread-menu-details .is-passing { color: var(--ui-addition-ink, var(--success)); }
+.git-thread-menu-details .is-pending { color: var(--ui-accent-ink, var(--accent)); }
+.git-thread-menu-details .is-failing { color: var(--ui-deletion-ink, var(--danger)); }
 
 .git-pane-control {
   min-width: 0;
@@ -61,9 +61,9 @@
   color: var(--ui-text);
   background: var(--ui-hover);
 }
-.git-pane-button.is-passing svg { color: var(--success); }
-.git-pane-button.is-pending svg { color: var(--accent); }
-.git-pane-button.is-failing svg { color: var(--danger); }
+.git-pane-button.is-passing svg { color: var(--ui-addition-ink, var(--success)); }
+.git-pane-button.is-pending svg { color: var(--ui-accent-ink, var(--accent)); }
+.git-pane-button.is-failing svg { color: var(--ui-deletion-ink, var(--danger)); }
 .git-pane-button svg { flex: 0 0 auto; stroke-width: 1.55; }
 .git-pane-diff-button {
   width: 24px;
@@ -126,15 +126,15 @@
   font-size: var(--type-supporting);
   text-decoration: none;
 }
-.git-pane-summary > a:hover { color: var(--accent); background: var(--ui-hover); }
+.git-pane-summary > a:hover { color: var(--ui-accent-ink, var(--accent)); background: var(--ui-hover); }
 .git-pane-summary span,
 .git-pane-files > div > span { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-pane-summary small,
 .git-pane-files code { flex: 0 0 auto; color: var(--ui-text-secondary); font-size: var(--type-supporting); }
 .git-pane-summary svg { flex: 0 0 auto; color: var(--ui-text-secondary); stroke-width: 1.5; }
-.git-pane-summary .is-passing { color: var(--success); }
-.git-pane-summary .is-pending { color: var(--accent); }
-.git-pane-summary .is-failing { color: var(--danger); }
+.git-pane-summary .is-passing { color: var(--ui-addition-ink, var(--success)); }
+.git-pane-summary .is-pending { color: var(--ui-accent-ink, var(--accent)); }
+.git-pane-summary .is-failing { color: var(--ui-deletion-ink, var(--danger)); }
 .git-pane-sync { padding-left: 26px !important; }
 .git-pane-files h4 {
   display: flex;
@@ -151,11 +151,6 @@
 .git-pane-files h4 span { font-variant-numeric: tabular-nums; }
 .git-pane-files > small { padding: 2px 6px; color: var(--ui-text-secondary); font-size: var(--type-supporting); }
 .git-pane-clean { padding: 9px 6px 5px; color: var(--ui-text-secondary); border-top: 1px solid var(--border-soft); font-size: var(--type-supporting); }
-
-[data-theme='dark'] .git-pane-popover {
-  background: var(--ui-surface);
-  box-shadow: var(--ui-panel-shadow);
-}
 
 .git-pane-button:focus-visible,
 .git-pane-popover a:focus-visible,
@@ -206,15 +201,15 @@
 .git-pane-passing-checks > summary:hover { background: var(--ui-hover); }
 .git-pane-check-chevron { flex: none; margin-left: auto; }
 .git-pane-passing-checks[open] > summary .git-pane-check-chevron { transform: rotate(90deg); }
-.git-pane-popover .is-passing { color: var(--success); }
-.git-pane-popover .is-failing { color: var(--danger); }
-.git-pane-popover .is-pending { color: var(--accent); }
+.git-pane-popover .is-passing { color: var(--ui-addition-ink, var(--success)); }
+.git-pane-popover .is-failing { color: var(--ui-deletion-ink, var(--danger)); }
+.git-pane-popover .is-pending { color: var(--ui-accent-ink, var(--accent)); }
 .git-pane-popover .is-unknown { color: var(--ui-text-secondary); }
 .git-pane-check-list { display: grid; gap: var(--space-1); margin: 0; padding: 0 var(--space-2); list-style: none; }
 .git-pane-check-list li { display: grid; grid-template-columns: var(--control-icon) minmax(0, 1fr) auto; align-items: center; gap: var(--space-1); font-size: var(--type-label); }
 .git-pane-check-list a,
 .git-pane-check-list span { min-width: 0; overflow: hidden; color: var(--ui-text); text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
-.git-pane-check-list a:hover { color: var(--accent); }
+.git-pane-check-list a:hover { color: var(--ui-accent-ink, var(--accent)); }
 .git-pane-check-list small { max-width: calc(var(--control-button) * 3); overflow: hidden; color: var(--ui-text-secondary); text-overflow: ellipsis; white-space: nowrap; font-size: inherit; }
-.git-pane-more-checks { display: block; padding: var(--space-2); color: var(--accent); font-size: var(--type-label); text-decoration: none; }
+.git-pane-more-checks { display: block; padding: var(--space-2); color: var(--ui-accent-ink, var(--accent)); font-size: var(--type-label); text-decoration: none; }
 .git-pane-stack-more { margin: 0; padding: var(--space-2); color: var(--ui-text-secondary); font-size: var(--type-label); }

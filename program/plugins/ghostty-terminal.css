@@ -21,4 +21,4 @@
 }
 
 .ghostty-terminal-problem strong { color: var(--text-strong); font-size: var(--type-body); }
-.ghostty-terminal-problem span { max-width: 420px; color: var(--dim); }
+.ghostty-terminal-problem span { max-width: 420px; color: light-dark(var(--dim), var(--ui-text-secondary)); }

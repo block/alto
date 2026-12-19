@@ -125,7 +125,7 @@
   background: var(--ui-surface-inset);
 }
 .work-target-icon > svg { stroke-width: 1.65; }
-.work-target-icon.is-progress { color: var(--accent); }
+.work-target-icon.is-progress { color: var(--ui-accent-ink, var(--accent)); }
 .work-target-icon.is-success { color: var(--success); }
 .work-target-icon.is-warning { color: var(--warning); }
 .work-target-icon.is-danger { color: var(--danger); }

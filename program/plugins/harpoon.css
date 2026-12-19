@@ -130,7 +130,7 @@
 }
 
 .harpoon-candidate-mark.pinned {
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   background: var(--accent-soft);
 }
 
@@ -148,7 +148,7 @@
 }
 
 .harpoon-candidate-status { min-width: var(--ui-icon-slot); display: inline-flex; align-items: center; justify-content: flex-end; gap: calc(var(--ui-control-gap) / 2); }
-.harpoon-current-mark { color: var(--accent); }
+.harpoon-current-mark { color: var(--ui-accent-ink, var(--accent)); }
 
 .harpoon-empty {
   margin: var(--ui-dialog-inset) var(--ui-panel-inset);
@@ -211,7 +211,7 @@
   align-items: center;
   gap: calc(var(--ui-control-gap) / 2);
   padding: calc(var(--ui-control-gap) / 2) var(--ui-control-gap);
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   border-radius: var(--ui-control-radius);
   background: var(--accent-soft);
   font-size: var(--type-supporting);

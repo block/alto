@@ -196,13 +196,15 @@ export function resolveDefaultOuterPaneBackground(
   style: OuterPaneStyle = 'native',
 ): string {
   const channel = (color: string, offset: number): number => Number.parseInt(color.slice(offset, offset + 2), 16)
+  // Native dark glass sits behind the content. Only Tinted deliberately
+  // blends in the brighter canvas before applying its stronger accent.
   const wash = mode === 'dark'
-    ? (style === 'tinted' ? 0.14 : style === 'matte' ? 0.02 : 0.08)
+    ? (style === 'tinted' ? 0.14 : style === 'matte' ? 0.02 : 0.04)
     : (style === 'tinted' ? 0.18 : style === 'matte' ? 0.02 : 0.06)
   return '#' + [1, 3, 5].map(offset => {
-    const neutral = mode === 'dark'
-      ? (style === 'matte' ? channel(background, offset) : channel(canvas, offset) * 0.55 + channel(background, offset) * 0.45)
-      : (style === 'tinted' ? channel(panel, offset) : channel(background, offset))
+    const neutral = style !== 'tinted' ? channel(background, offset)
+      : mode === 'dark' ? channel(canvas, offset) * 0.55 + channel(background, offset) * 0.45
+      : channel(panel, offset)
     return Math.round(channel(accent, offset) * wash + neutral * (1 - wash)).toString(16).padStart(2, '0')
   }).join('')
 }

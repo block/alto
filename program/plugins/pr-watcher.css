@@ -5,7 +5,7 @@
   min-width: 0;
   justify-content: flex-start;
   gap: var(--space-2);
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   background: var(--accent-soft);
   border-color: transparent;
   font-size: var(--type-supporting);
@@ -26,7 +26,7 @@
 .pr-watcher-status { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
 .pr-watcher-status svg { color: var(--muted); }
 .pr-watcher-status.is-watching svg { color: var(--success); }
-.pr-watcher-status.is-working svg, .pr-watcher-status.is-starting svg { color: var(--accent); }
+.pr-watcher-status.is-working svg, .pr-watcher-status.is-starting svg { color: var(--ui-accent-ink, var(--accent)); }
 .pr-watcher-status.is-blocked svg { color: var(--warning); }
 .pr-watcher-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .pr-watcher-pause { flex: none; }
@@ -75,7 +75,7 @@
 .pr-watcher-latest { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-1) 0; color: var(--muted); text-decoration: none; }
 .pr-watcher-latest svg { flex: none; }
 .pr-watcher-latest span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-watcher-latest:hover { color: var(--accent); }
+.pr-watcher-latest:hover { color: var(--ui-accent-ink, var(--accent)); }
 .pr-watcher-feedback-toggle:focus-visible, .pr-watcher-feedback > summary:focus-visible, .pr-watcher-latest:focus-visible { outline: 2px solid var(--accent-focus); outline-offset: var(--space-1); }
 .pr-watcher-spinner { animation: pr-watcher-spin 1s linear infinite; }
 @keyframes pr-watcher-spin { to { transform: rotate(360deg); } }

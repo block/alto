@@ -86,6 +86,14 @@ body:has(.rail-recents) .workspace-view:not([hidden]) .workspace-chat-pane:not(
 .rail-recents:is(:hover, :focus-within) .rail-recents-pill,
 .rail-recents-pill:has([aria-expanded=true]) { opacity: 1; }
 
+/* This trigger floats directly on the window frame. The menu beneath it
+   still uses the selected content palette. */
+html[data-alto-outer-text='custom'] .rail-recents-pill {
+  color: var(--alto-outer-text);
+  --ui-text-secondary: var(--alto-outer-text);
+  --ui-focus: var(--alto-outer-text);
+}
+
 .rail-recents-pill button {
   --alto-button-height: var(--control-compact);
   --alto-button-background: transparent;

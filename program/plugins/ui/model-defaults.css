@@ -107,7 +107,7 @@
 
 .model-defaults-settings .model-defaults-note button {
   padding: 0;
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   border: 0;
   background: transparent;
   font: inherit;

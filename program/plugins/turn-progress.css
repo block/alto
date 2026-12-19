@@ -94,11 +94,11 @@
 }
 
 .turn-progress-ring-track {
-  stroke: color-mix(in srgb, var(--accent) 14%, var(--border-soft));
+  stroke: color-mix(in srgb, var(--ui-accent-ink, var(--accent)) 14%, var(--border-soft));
 }
 
 .turn-progress-ring-value {
-  stroke: var(--accent);
+  stroke: var(--ui-accent-ink, var(--accent));
   stroke-linecap: round;
 }
 

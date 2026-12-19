@@ -98,7 +98,7 @@
 .source-vim-mode { flex: none; color: var(--text); font-size: var(--type-supporting); font-weight: var(--weight-semibold); letter-spacing: .045em; }
 .source-vim-message { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-vim-pending, .source-vim-position { flex: none; font-family: var(--mono); }
-.source-vim-pending { color: var(--accent); }
+.source-vim-pending { color: var(--ui-accent-ink, var(--accent)); }
 
 .source-vim-help {
   position: absolute;

@@ -54,8 +54,8 @@ export function mermaidConfiguration(
 ): MermaidConfig {
   const dark = appearance.mode === 'dark'
   const accent = normalizeAccent(appearance.accent)
-  const surface = dark ? '#262931' : '#f7f7fa'
-  const text = dark ? '#c8ccd8' : '#42475d'
+  const surface = dark ? '#191b23' : '#f7f7fa'
+  const text = dark ? '#d3d7e1' : '#42475d'
   // Mermaid derives other colors from these values, so supply concrete hex
   // colors rather than CSS variables. Neutral ink keeps extreme accents legible.
   const primary = mixColor(accent, surface, dark ? 0.18 : 0.08)
@@ -77,17 +77,17 @@ export function mermaidConfiguration(
       primaryColor: primary,
       primaryBorderColor: primaryBorder,
       primaryTextColor: text,
-      secondaryColor: dark ? '#2c3447' : '#edf2ff',
+      secondaryColor: dark ? '#20283b' : '#edf2ff',
       secondaryBorderColor: dark ? '#5c6a8b' : '#aebce5',
       secondaryTextColor: text,
-      tertiaryColor: dark ? '#2b2e37' : '#f2f3f7',
+      tertiaryColor: dark ? '#20222c' : '#f2f3f7',
       tertiaryBorderColor: border,
       tertiaryTextColor: text,
       lineColor: dark ? '#989fb2' : '#858ba0',
       textColor: text,
       mainBkg: primary,
       nodeBorder: primaryBorder,
-      clusterBkg: dark ? '#23262e' : '#f5f4fa',
+      clusterBkg: dark ? '#161820' : '#f5f4fa',
       clusterBorder: dark ? border : '#d8d5e2',
       edgeLabelBackground: surface,
       noteBkgColor: dark ? '#403a24' : '#fff8d9',

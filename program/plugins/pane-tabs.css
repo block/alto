@@ -151,7 +151,7 @@
 .pane-tab-close:focus-visible { opacity: 1; }
 
 .pane-tab-close:hover,
-.pane-tab-new:hover { color: var(--accent); background: var(--accent-soft); }
+.pane-tab-new:hover { color: var(--ui-accent-ink, var(--accent)); background: var(--accent-soft); }
 
 .pane-tab-select:focus-visible,
 .pane-tab-close:focus-visible,

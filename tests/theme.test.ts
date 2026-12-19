@@ -164,7 +164,7 @@ describe('theme preferences', () => {
 
   it('shares the opaque glass tint with the default solid background', () => {
     expect(resolveDefaultOuterPaneBackground('#7c3aed', 'light', '#eef0f3', '#f2f3f6', '#f8f9fb')).toBe('#e7e5f3')
-    expect(resolveDefaultOuterPaneBackground('#7c3aed', 'dark', '#181a20', '#1d2027', '#262931')).toBe('#232034')
+    expect(resolveDefaultOuterPaneBackground('#7c3aed', 'dark', '#060709', '#101117', '#191b23')).toBe('#0b0912')
     expect(resolveDefaultOuterPaneBackground('#7c3aed', 'light', '#eef0f3', '#f2f3f6', '#f8f9fb', 'matte')).toBe('#ececf3')
     expect(resolveDefaultOuterPaneBackground('#7c3aed', 'light', '#eef0f3', '#f2f3f6', '#f8f9fb', 'tinted')).toBe('#e2d7f8')
   })

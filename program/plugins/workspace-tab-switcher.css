@@ -36,5 +36,18 @@
 .workspace-tab-switcher-list button[aria-current='page']:not([aria-selected='true']) {
   background: var(--ui-hover);
 }
+/* Focus stays on the listbox while Alt-Tab moves its active descendant. */
+html[data-alto-theme='dark'] .workspace-tab-switcher-list {
+  & button[aria-current='page']:not([aria-selected='true'], :hover, :active) {
+    background: var(--ui-control-fill);
+  }
+  &:focus-visible:has([aria-selected='true']) {
+    outline: none;
+  }
+  &:focus-visible button[aria-selected='true'] {
+    outline: 1px solid var(--ui-focus);
+    outline-offset: -1px;
+  }
+}
 .workspace-tab-switcher-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-tab-switcher-status { flex: 0 0 var(--ui-icon-slot); display: grid; place-items: center; }

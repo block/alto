@@ -114,7 +114,7 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.input-question-answer > svg { flex: none; margin-top: .25em; color: var(--accent); }
+.input-question-answer > svg { flex: none; margin-top: .25em; color: var(--ui-accent-ink, var(--accent)); }
 
 .input-question-composer { display: grid; justify-items: start; gap: var(--space-1); margin-top: var(--space-2); }
 .input-question-composer > button {

@@ -1,6 +1,6 @@
 /* Shared reading styles for chat, document panes, and Markdown previews. */
 :root .activity-markdown {
-  --markdown-link-ink: color-mix(in srgb, var(--ui-action) 68%, var(--text));
+  --markdown-link-ink: var(--ui-link-ink);
   --markdown-link-icon-size: 0.88em;
   --markdown-inline-code-size: 0.94em;
   --markdown-inline-code-fill: color-mix(in srgb, var(--text) 5%, transparent);

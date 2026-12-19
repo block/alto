@@ -198,7 +198,7 @@
 }
 
 .scheduled-list-run[data-status='running'] {
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
 }
 
 .scheduled-editor {
@@ -324,7 +324,7 @@
 .scheduled-note svg {
   flex: 0 0 auto;
   margin-top: 1px;
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
 }
 
 .scheduled-run-status,
@@ -353,7 +353,7 @@
   align-self: flex-start;
   gap: 4px;
   margin-top: 3px;
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
   text-decoration: none;
 }
 
@@ -362,7 +362,7 @@
 }
 
 .scheduled-run-status.is-running strong {
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--accent));
 }
 
 .scheduled-run-status.is-failed,
