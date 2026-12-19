@@ -297,13 +297,15 @@ html[data-desktop-platform='darwin'] .vertical-tab-rail.is-collapsed .vertical-t
   touch-action: none;
   cursor: col-resize;
   -webkit-app-region: no-drag;
+  opacity: 0;
+  background: linear-gradient(to right, transparent 2px, color-mix(in srgb, var(--accent) 42%, transparent) 2px 4px, transparent 4px);
 }
 
 .vertical-tab-rail-resize:hover,
 .vertical-tab-rail-resize:focus-visible,
 .vertical-tab-rail.is-resizing .vertical-tab-rail-resize {
   outline: none;
-  background: linear-gradient(to right, transparent 2px, color-mix(in srgb, var(--accent) 42%, transparent) 2px 4px, transparent 4px);
+  opacity: 1;
 }
 
 .vertical-tab-rail-resize:focus-visible {

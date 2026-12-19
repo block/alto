@@ -352,7 +352,7 @@ function RecentChatsDialog({
                 role="option"
                 aria-selected={selected}
                 key={thread.id}
-                onMouseEnter={() => service.select(thread.id)}
+                onMouseMove={() => { if (!selected) service.select(thread.id) }}
                 onClick={() => service.openThread(thread.id)}
               >
                 {status && (

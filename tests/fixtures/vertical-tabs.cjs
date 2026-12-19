@@ -734,9 +734,31 @@ async function check() {
     await run("resizePointer('pointerdown',310);resizePointer('pointermove',326);resizePointer('pointerup',328)")
     await settle()
     assert.equal((await run('inspect()')).stored.width,330,'The last sample is saved even before the next frame')
-    await run("document.querySelector('.vertical-tab-rail-resize').focus();key('Home')")
-    await finishMotion()
-    assert.equal((await run('inspect()')).rail.width, 168)
+
+    await run('verticalTabs().setPreview(0.9)')
+    await settle()
+    await run('resize(12)')
+    assert.deepEqual(await run('[inspect().rail.width,inspect().stored.width]'), [297,330], 'The active swipe keeps control of the rail')
+    await run('verticalTabs().endPreview();resize(12)')
+    await settle()
+    assert.deepEqual(await run('[inspect().rail.width,inspect().stored.width,swipeState().swiping,verticalTabs().visibleFraction()]'),
+      [309,309,false,1], 'A drag takes over the settling spring at the visible edge')
+
+    const movingWidth = await run(`(() => {
+      handle.focus();key('Home')
+      const rail=handle.parentElement
+      const transition=rail.getAnimations().find(a=>a.transitionProperty==='width')
+      transition.pause()
+      transition.currentTime=transition.effect.getTiming().duration*0.25
+      return rail.offsetWidth
+    })()`)
+    assert.ok(movingWidth > 168 && movingWidth < 309)
+    await run(`resizePointer('pointerdown',${movingWidth});resizePointer('pointermove',${movingWidth + 20})`)
+    await settle()
+    assert.deepEqual(await run('[inspect().rail.width,inspect().stored.width]'), [movingWidth + 20,168], 'Dragging picks up the visible rail edge mid-transition')
+    await run(`resizePointer('pointercancel',${movingWidth + 20})`)
+    await settle()
+    assert.deepEqual(await run("[inspect().rail.width,handle.getAttribute('aria-valuenow')]"), [168,'168'], 'Cancellation restores the keyboard resize target')
     await assertTabListStart('Minimum-width rail tools')
     await run("document.querySelector('.vertical-tab-rail-resize').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))")
     await finishMotion()

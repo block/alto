@@ -39,7 +39,7 @@ async function check() {
   })
   const css = (await Promise.all([
     'src/client/styles.css', 'program/plugins/ui/default.css',
-    'program/plugins/markdown.css', 'program/plugins/theme.css',
+    'program/plugins/markdown.css', 'program/plugins/theme.css', 'program/plugins/interface-motion.css',
   ].map(file => fs.readFile(file, 'utf8')))).join('\n').replace(/@import[^;]+;/g, '')
   const server = http.createServer((_request, response) => response.end('<!doctype html><style>' + css + `
     body{margin:0;background:var(--canvas)}#root{width:320px;margin:32px;color:var(--text)}
@@ -117,10 +117,15 @@ async function check() {
 
     // A new tool can land while someone is inspecting the previous command.
     await run(`
+      document.documentElement.dataset.altoMotion='expressive'
       window.command={id:'cmd',kind:'command',title:'Ran a command',command:'git status',
         content:'paths/with/a/very/long/name/'.repeat(40)+'\\n'+'line\\n'.repeat(20),timestamp:'',status:'running'};
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});
-      Object.assign(document.getElementById('root').style, {width:'235px', minWidth:0});
+      const pane = document.getElementById('root')
+      Object.assign(pane.style, {width:'235px', minWidth:0})
+      // Keep transitions seekable even on a slow test host.
+      pane.style.setProperty('--motion-fast', '10s')
+      pane.style.setProperty('--motion-normal', '10s')
       render({active:true,items:[command]});
       document.querySelector('.activity-tool-group-summary').focus()
     `)
@@ -133,15 +138,38 @@ async function check() {
     await until(`document.querySelector('[aria-label="Show full output"]')`)
     await run(`
       window.output = document.querySelector('.activity-detail-scroll[aria-label="Output"]')
+      output.closest('.activity-tool-group-items').getAnimations().forEach(animation => animation.finish())
       output.scrollTop = 83
       render({items:[{...command,status:'completed'}, {id:'other',kind:'tool',title:'Used '+'longName'.repeat(20),
         content:'Next tool',status:'in_progress',timestamp:''}]})
     `)
     assert.equal(await run('output.isConnected && output.scrollTop === 83'), true, 'The open result stays mounted and scrolled')
+    assert.equal(await run("output.closest('.activity-details').getAnimations().length"), 0, 'Grouping a lone tool does not replay its entrance')
     assert.equal(await run(`document.querySelectorAll('.activity-working-shimmer').length`), 1, 'Only the current row animates')
+    assert.equal(await run(`(() => {
+      const [turn] = document.querySelector('.activity-tool-group-summary .lucide-chevron-right').getAnimations()
+      turn.pause()
+      turn.effect.updateTiming({easing: 'linear'})
+      turn.currentTime = turn.effect.getTiming().duration / 2
+      const width = document.getElementById('root').scrollWidth
+      turn.finish()
+      return width
+    })()`), 235, 'The rotating disclosure chevron does not widen the pane at 45 degrees')
     assert.equal(await run(`document.getElementById('root').scrollWidth`), 235, 'Long labels and output fit a narrow pane')
-    await run(`document.querySelector('[aria-label="Copy command"]').click()`)
-    await until('window.copied === command.command')
+    // Let the press settle before releasing at the same edge pixel. Scaling
+    // the button itself used to send the click to its parent toolbar.
+    const point = await run(`(() => {
+      window.copyCommand = document.querySelector('[aria-label="Copy command"]')
+      const { left, top, height } = copyCommand.getBoundingClientRect()
+      return { x: Math.ceil(left), y: Math.floor(top + height / 2) }
+    })()`)
+    const mouse = (type, buttons) => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      ...point, type, button: 'left', buttons, clickCount: 1,
+    })
+    await mouse('mousePressed', 1)
+    await run('copyCommand.getAnimations().forEach(animation => animation.finish())')
+    await mouse('mouseReleased', 0)
+    assert.equal(await run('window.copied === command.command'), true, 'Copy command keeps its edge clickable throughout the press')
     await run(`document.querySelector('[aria-label="Copy output"]').click()`)
     await until('window.copied === command.content')
     await run(`document.querySelector('[aria-label="Show full output"]').click()`)
@@ -151,6 +179,22 @@ async function check() {
     await run(`document.querySelector('.activity-command .activity-tool-heading').focus()`)
     press('Space')
     await until('!output.isConnected')
+
+    await run("document.querySelector('.activity-tool .activity-tool-heading').click()")
+    await until("document.querySelector('.activity-tool .activity-details')")
+    assert.deepEqual(await run(`(() => {
+      const details = document.querySelector('.activity-tool .activity-details')
+      const entrance = details.getAnimations()
+      entrance.forEach(animation => animation.finish())
+      const [first, next] = state.items
+      render({items: [first, {...next, content:'More streamed output'}]})
+      return {
+        entered: entrance.length > 0,
+        updated: details.isConnected && details.textContent.includes('More streamed output'),
+        replayed: details.getAnimations().length > 0,
+      }
+    })()`), { entered: true, updated: true, replayed: false }, 'Opening nested details animates once across streamed updates')
+
     // A tool envelope has a readable summary. Identical text in command
     // output must stay literal, even on older hosts without separate fields.
     await run(`

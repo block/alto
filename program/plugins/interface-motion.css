@@ -1,6 +1,5 @@
-/* Interface Motion: subtle tactile transitions, directional surface entrances,
-   and micro-feedback across Alto. Scoped to html[data-alto-motion] so Off or
-   disabling the plugin restores stock static behavior cleanly. */
+/* Interface Motion owns interaction feedback and surface entrances. Removing
+   the plugin leaves each component's built-in styles intact. */
 
 .interface-motion-picker {
   display: grid;
@@ -30,6 +29,8 @@
 }
 
 :root {
+  --motion-press-time: 60ms;
+  --motion-release-time: 145ms;
   --motion-fast: 115ms;
   --motion-normal: 175ms;
   --motion-smooth: 240ms;
@@ -37,28 +38,26 @@
   --motion-ease-snap: cubic-bezier(0.2, 0.85, 0.25, 1);
   --motion-ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
   --motion-shift-sm: var(--space-1);
-  --motion-shift-md: var(--space-2);
   --motion-split-origin: 86%;
   --motion-split-slide: var(--space-4);
-  --motion-press: 0.978;
-  --motion-icon-press: 0.92;
-  --motion-icon-hover: 1.06;
-  --motion-row-press: 0.992;
+  --motion-press: 0.985;
+  --motion-icon-press: 0.93;
+  --motion-icon-hover: 1.04;
 }
 
 html[data-alto-motion='expressive'] {
+  --motion-press-time: 75ms;
+  --motion-release-time: 175ms;
   --motion-fast: 135ms;
   --motion-normal: 210ms;
   --motion-smooth: 290ms;
   --motion-ease-spring: cubic-bezier(0.34, 1.68, 0.64, 1);
   --motion-shift-sm: calc(var(--space-1) * 1.5);
-  --motion-shift-md: calc(var(--space-2) * 1.4);
   --motion-split-origin: 92%;
   --motion-split-slide: calc(var(--space-4) * 1.5);
   --motion-press: 0.962;
   --motion-icon-press: 0.89;
   --motion-icon-hover: 1.11;
-  --motion-row-press: 0.986;
 }
 
 @keyframes alto-motion-scrim-in {
@@ -69,33 +68,31 @@ html[data-alto-motion='expressive'] {
 @keyframes alto-motion-dialog-in {
   from {
     opacity: 0;
-    transform: translateY(var(--motion-shift-md)) scale(0.982);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    translate: 0 var(--motion-shift-sm);
+    scale: 0.99;
   }
 }
 
+/* Menus use their opening bounds for edge clamping. Translation preserves
+   the measured size and leaves positioning transforms alone. */
 @keyframes alto-motion-pop-up {
   from {
     opacity: 0;
-    transform: translateY(var(--motion-shift-sm)) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    translate: 0 var(--motion-shift-sm);
   }
 }
 
 @keyframes alto-motion-pop-down {
   from {
     opacity: 0;
-    transform: translateY(calc(-1 * var(--motion-shift-sm))) scale(0.984);
+    translate: 0 calc(-0.75 * var(--motion-shift-sm));
   }
-  to {
-    opacity: 1;
-    transform: none;
+}
+
+@keyframes alto-motion-picker-in {
+  from {
+    opacity: 0;
+    scale: 0.99;
   }
 }
 
@@ -103,17 +100,6 @@ html[data-alto-motion='expressive'] {
   from {
     opacity: 0;
     transform: translateX(calc(-1 * var(--motion-shift-sm))) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes alto-motion-hud-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--motion-shift-md)) scale(0.978);
   }
   to {
     opacity: 1;
@@ -213,9 +199,13 @@ html[data-alto-motion='expressive'] {
 }
 
 @keyframes alto-motion-check-pop {
-  0% { transform: scale(0.55); opacity: 0; }
-  65% { transform: scale(1.16); opacity: 1; }
-  100% { transform: none; opacity: 1; }
+  from { scale: 0.8; opacity: 0; }
+  to { scale: 1; opacity: 1; }
+}
+
+@keyframes alto-motion-check-draw {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
 }
 
 @keyframes alto-motion-stop-breathe {
@@ -227,6 +217,42 @@ html[data-alto-motion='expressive'] {
   to { transform: rotate(360deg); }
 }
 
+/* Some features ship fallback transitions for use without this plugin.
+   Off must also suppress those, including delayed visibility on tab groups. */
+html[data-alto-motion='off'] {
+  & :is(
+    .workspace-tab-group-label, .workspace-tabs-with-groups .workspace-tab-group-member,
+    .workspace-tab-group-count, .workspace-tab-group-toggle > svg,
+    .workspace-pane-composer .composer-wrap, .workspace-pane-title-rename, .rail-recents-pill, .pane-tab,
+    .agents-panel, .agent-task-chevron, .activity-turn-summary svg, .activity-message-actions,
+    .turn-progress-control, .turn-progress-details, .turn-progress-file-details,
+    .activity-message-copy, .conversation-jump-latest, .plugin-disclosure svg, .icon-button svg,
+    .composer, .send-button, .plugin-switch, .plugin-switch > span, .settings-switch, .settings-switch i,
+    .alto-button, .button
+  ),
+  & .workspace-tab-group-label::before {
+    transition: none;
+  }
+
+  & :is(
+    .program-modal, .program-modal-backdrop, .workspace-creator, .diff-review-overlay-panel,
+    .activity-image-lightbox, .activity-image-lightbox-overlay, .markdown-link-preview,
+    .activity-agent.activity-streaming > :is(.activity-markdown, .activity-streaming-markdown)
+  ) {
+    animation: none;
+  }
+
+  /* Keep the shortcut hint's delay and the completion events that retire
+     the previous progress value. */
+  & :is(.button-hotkey-hint, .turn-progress-pill.is-growing, .turn-progress-rolling-in, .turn-progress-rolling-out) {
+    animation-duration: 0s;
+  }
+
+  & :is(.alto-button, .button):active:not(:disabled) {
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   /* -------------------------------------------------------------------------
      1. Controls, buttons, icon buttons, segments, switches, and swatches
@@ -236,36 +262,48 @@ html[data-alto-motion='expressive'] {
       background-color var(--motion-fast) var(--motion-ease-out),
       color var(--motion-fast) var(--motion-ease-out),
       border-color var(--motion-fast) var(--motion-ease-out),
-      box-shadow var(--motion-normal) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
+      box-shadow var(--motion-normal) var(--motion-ease-out);
   }
 
+  /* Keep the whole target clickable, including the edges of wide rows. */
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-button, .button):active:not(:disabled) {
-    transform: scale(var(--motion-press));
+    transform: none;
+    transition-duration: var(--motion-press-time);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button) {
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .alto-icon-button, .icon-button, .activity-message-copy, .cordis-code-block-actions button,
+    .workspace-tab-close, .pane-tab-close, .workspace-tab-add, .pane-tab-new,
+    .workspace-history-controls > button, .workspace-pane-actions button,
+    .working-directory-trigger, .git-pane-button, .work-target-button, .hotkeys-close,
+    .composer-attach, .composer-images button, .composer-file button,
+    .steer-edit-button, .steer-now, .steer-remove, .steer-edit-actions button
+  ) {
     transition:
       background-color var(--motion-fast) var(--motion-ease-out),
       color var(--motion-fast) var(--motion-ease-out),
-      opacity var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
-  }
+      opacity var(--motion-fast) var(--motion-ease-out);
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button):active:not(:disabled) {
-    transform: scale(var(--motion-icon-press));
-  }
+    /* The rail swipe sets this opacity directly on every frame. */
+    &.vertical-tab-rail-reveal {
+      transition-property: background-color, color;
+    }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button) > svg {
-    transition: transform var(--motion-fast) var(--motion-ease-out);
-  }
+    /* Individual scale composes with rotated chevrons and spinning status icons. */
+    & > svg:only-child {
+      transition:
+        scale var(--motion-release-time) var(--motion-ease-snap),
+        transform var(--motion-normal) var(--motion-ease-out);
+    }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button):hover:not(:disabled) > svg {
-    transform: scale(var(--motion-icon-hover));
-  }
+    &:hover:not(:disabled, [aria-disabled='true']) > svg:only-child {
+      scale: var(--motion-icon-hover);
+    }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.alto-icon-button, .icon-button):active:not(:disabled) > svg {
-    transform: scale(0.95);
+    &:active:not(:disabled, [aria-disabled='true']) > svg:only-child {
+      scale: var(--motion-icon-press);
+      transition-duration: var(--motion-press-time), var(--motion-normal);
+    }
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(
@@ -278,22 +316,22 @@ html[data-alto-motion='expressive'] {
     .composer-picker-reasoning button
   ) {
     transition:
-      background-color var(--motion-normal) var(--motion-ease-out),
+      background-color var(--motion-release-time) var(--motion-ease-out),
       color var(--motion-fast) var(--motion-ease-out),
-      box-shadow var(--motion-normal) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
-  }
+      box-shadow var(--motion-release-time) var(--motion-ease-out);
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(
-    .alto-segment,
-    .alto-toolbar-modes > button,
-    .plugin-category-filters > button,
-    .pr-dashboard-bucket,
-    .theme-mode-picker > button,
-    .interface-motion-picker > button,
-    .composer-picker-reasoning button
-  ):active:not(:disabled) {
-    transform: scale(var(--motion-press));
+    & > svg {
+      transition: scale var(--motion-release-time) var(--motion-ease-snap);
+    }
+
+    &:active:not(:disabled, [aria-disabled='true']) {
+      transition-duration: var(--motion-press-time);
+
+      & > svg {
+        scale: var(--motion-icon-press);
+        transition-duration: var(--motion-press-time);
+      }
+    }
   }
 
   /* Tactile switches with subtle spring travel and press stretch */
@@ -304,6 +342,13 @@ html[data-alto-motion='expressive'] {
   html[data-alto-motion]:not([data-alto-motion='off']) .plugin-switch > span,
   html[data-alto-motion]:not([data-alto-motion='off']) .settings-switch i {
     transition: transform var(--motion-smooth) var(--motion-ease-spring);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .plugin-switch:active:not(:disabled) > span,
+    .settings-row.is-interactive:active:not(:disabled) .settings-switch i
+  ) {
+    transition: transform var(--motion-press-time) var(--motion-ease-out);
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .plugin-switch:active:not(:disabled) > span {
@@ -369,11 +414,12 @@ html[data-alto-motion='expressive'] {
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.theme-accent-preset, .workspace-tab-group-colors > button):hover:not(:disabled) {
-    transform: scale(1.12);
+    transform: scale(1.08);
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.theme-accent-preset, .workspace-tab-group-colors > button):active:not(:disabled) {
-    transform: scale(0.92);
+    transform: none;
+    transition-duration: var(--motion-press-time);
   }
 
   /* -------------------------------------------------------------------------
@@ -396,58 +442,41 @@ html[data-alto-motion='expressive'] {
     transition:
       background-color var(--motion-fast) var(--motion-ease-out),
       color var(--motion-fast) var(--motion-ease-out),
-      opacity var(--motion-normal) var(--motion-ease-out),
-      transform var(--motion-normal) var(--motion-ease-spring);
-  }
+      opacity var(--motion-normal) var(--motion-ease-out);
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button:not(.stop):not(:disabled):hover {
-    transform: scale(1.04);
-  }
+    /* Leave the petal and the glyph's resting inset in place. */
+    & > :is(svg, .stop-glyph) {
+      transition:
+        translate var(--motion-release-time) var(--motion-ease-out),
+        scale var(--motion-release-time) var(--motion-ease-snap);
+    }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button:not(:disabled):active {
-    transform: scale(var(--motion-icon-press));
-  }
+    &:hover:not(:active, :disabled) > svg {
+      translate: 0 -1.5px;
+    }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button > :is(svg, .stop-glyph) {
-    transition: transform var(--motion-normal) var(--motion-ease-out);
-  }
+    &:active:not(:disabled) > :is(svg, .stop-glyph) {
+      scale: var(--motion-icon-press);
+      transition-duration: var(--motion-press-time);
+    }
 
-  /* Preserve the resting translate(-3px, -3px) inset while adding a subtle launch nudge */
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button:not(.stop):not(:disabled):hover > svg {
-    transform: translate(-3px, -4.5px);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer .send-button.stop:not(:disabled) > .stop-glyph {
-    animation: alto-motion-stop-breathe 2.2s ease-in-out infinite;
+    &.stop:not(:disabled) > .stop-glyph {
+      animation: alto-motion-stop-breathe 2.2s ease-in-out infinite;
+    }
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .composer :is(
-    .composer-attach,
     button.composer-workspace-trigger,
     .composer-permission-trigger,
     .composer-model-trigger
   ) {
     transition:
       color var(--motion-fast) var(--motion-ease-out),
-      background-color var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
+      background-color var(--motion-fast) var(--motion-ease-out);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer :is(
-    .composer-attach,
-    button.composer-workspace-trigger,
-    .composer-permission-trigger,
-    .composer-model-trigger
-  ):active:not(:disabled) {
-    transform: scale(var(--motion-press));
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer .composer-attach > svg {
-    transition: transform var(--motion-normal) var(--motion-ease-out);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer .composer-attach:hover:not(:disabled) > svg {
-    transform: rotate(-10deg) scale(1.05);
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-attach:hover:not(:active, :disabled) > svg {
+    transform: rotate(-6deg);
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.composer-images figure, .composer-file) {
@@ -462,23 +491,6 @@ html[data-alto-motion='expressive'] {
     transform: scale(1.03);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images button,
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer-file button {
-    transition:
-      background-color var(--motion-fast) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-spring);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images button:hover {
-    transform: scale(1.1);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer-images button:active,
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer-file button:active {
-    transform: scale(0.9);
-  }
-
   html[data-alto-motion]:not([data-alto-motion='off']) .composer-drop-target {
     animation: alto-motion-chip-in var(--motion-fast) var(--motion-ease-out) backwards;
   }
@@ -489,6 +501,8 @@ html[data-alto-motion='expressive'] {
   html[data-alto-motion]:not([data-alto-motion='off']) :is(
     .alto-overlay-layer,
     .search-backdrop,
+    .hotkeys-backdrop,
+    .program-modal-backdrop,
     .harpoon-backdrop,
     .todo-modal-layer,
     .workspace-tab-switcher-layer
@@ -498,6 +512,8 @@ html[data-alto-motion='expressive'] {
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(
     .search-palette,
+    .recent-chat-switcher,
+    .hotkeys-dialog,
     .harpoon-dialog,
     .todo-move-dialog,
     .workspace-tab-switcher,
@@ -509,17 +525,21 @@ html[data-alto-motion='expressive'] {
 
   /* Upward popovers anchored above the Composer */
   html[data-alto-motion]:not([data-alto-motion='off']) :is(
-    .composer-model-picker:not([data-presentation='dialog']),
     .composer-workspace-picker,
     .composer-permission-picker,
     .skill-picker
   ) {
-    transform-origin: bottom center;
     animation: alto-motion-pop-up var(--motion-normal) var(--motion-ease-out) backwards;
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .composer-model-picker:not([data-presentation='dialog']) {
+  /* This picker sizes itself from its bottom edge. Keep that edge still. */
+  html[data-alto-motion]:not([data-alto-motion='off']) .composer-model-picker[data-presentation='popover'] {
     transform-origin: bottom right;
+    animation: alto-motion-picker-in var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .turn-subagents-popover {
+    animation: alto-motion-fade-subtle var(--motion-fast) var(--motion-ease-out) backwards;
   }
 
   /* Downward popovers and context menus */
@@ -528,23 +548,22 @@ html[data-alto-motion='expressive'] {
     .workspace-thread-picker,
     .workspace-tab-group-menu,
     .workspace-tab-action-menu,
+    .working-directory-popover,
+    .git-pane-popover,
     .work-target-popover,
     .work-target-location-error,
     [role='menu']:not(.composer-permission-picker):not(.composer-workspace-picker)
   ) {
-    transform-origin: top center;
     animation: alto-motion-pop-down var(--motion-fast) var(--motion-ease-out) backwards;
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .workspace-project-picker[role='menu'][data-above='true'] {
-    transform-origin: bottom center;
     animation-name: alto-motion-pop-up;
   }
 
   /* Bottom-right HUD overlays */
   html[data-alto-motion]:not([data-alto-motion='off']) :is(.leader-hud, .workspace-pane-kind-picker) {
-    transform-origin: bottom right;
-    animation: alto-motion-hud-in var(--motion-normal) var(--motion-ease-out) backwards;
+    animation: alto-motion-pop-up var(--motion-normal) var(--motion-ease-out) backwards;
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .scrollback-preview {
@@ -575,22 +594,7 @@ html[data-alto-motion='expressive'] {
   ) {
     transition:
       background-color var(--motion-fast) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(
-    .alto-choice-row,
-    :is([role='menu'], [role='listbox']) :is([role='menuitem'], [role='menuitemradio'], [role='menuitemcheckbox'], [role='option']),
-    .workspace-project-picker > button,
-    .workspace-thread-picker button,
-    .workspace-tab-group-menu > button,
-    .work-target-option,
-    .composer-picker-options > button,
-    .composer-picker-agent-choice,
-    .workspace-tab-switcher-list button
-  ):active:not(:disabled):not([aria-disabled='true']) {
-    transform: scale(var(--motion-row-press));
+      color var(--motion-fast) var(--motion-ease-out);
   }
 
   /* -------------------------------------------------------------------------
@@ -633,103 +637,33 @@ html[data-alto-motion='expressive'] {
     transform: translateY(var(--motion-shift-sm));
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tabbar, .vertical-tab-rail) .workspace-tab:not(.workspace-tab-group-member):not(.workspace-tab-group-label) {
-    transition: transform var(--motion-fast) var(--motion-ease-snap);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tabbar, .vertical-tab-rail) .workspace-tab:not([data-tab-drop]):active {
-    transform: scale(var(--motion-row-press));
-  }
-
+  /* A tab keeps its full width while the close glyph responds to a press.
+     The group plugin owns the row's collapse and expand transitions. */
   html[data-alto-motion]:not([data-alto-motion='off']) .pane-tab {
     transition:
       background-color var(--motion-normal) var(--motion-ease-out),
       color var(--motion-fast) var(--motion-ease-out),
-      box-shadow var(--motion-normal) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
+      box-shadow var(--motion-normal) var(--motion-ease-out);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .pane-tab:not(.dragging):active {
-    transform: scale(var(--motion-row-press));
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-close, .pane-tab-close) {
-    transform: scale(0.86);
-    transition:
-      opacity var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-normal) var(--motion-ease-out),
-      background-color var(--motion-fast) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(
-    .workspace-tab:hover .workspace-tab-close,
-    .workspace-tab.is-active .workspace-tab-close,
-    .workspace-tab-close:focus-visible,
-    .pane-tab:hover .pane-tab-close,
-    .pane-tab.active .pane-tab-close,
-    .pane-tab-close:focus-visible
-  ) {
-    transform: scale(1);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-close, .pane-tab-close):active {
-    transform: scale(var(--motion-icon-press));
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(
-    .workspace-tab-add,
-    .pane-tab-new,
-    .workspace-history-controls > button,
-    .workspace-pane-actions button,
-    .work-target-button
-  ) {
-    transition:
-      background-color var(--motion-fast) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out),
-      opacity var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(
-    .workspace-tab-add,
-    .pane-tab-new,
-    .workspace-history-controls > button,
-    .workspace-pane-actions button
-  ):active:not(:disabled) {
-    transform: scale(var(--motion-icon-press));
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-add, .pane-tab-new) > svg {
-    transition: transform var(--motion-normal) var(--motion-ease-out);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-tab-add, .pane-tab-new):hover:not(:disabled) > svg {
-    transform: scale(var(--motion-icon-hover));
+  html[data-alto-motion]:not([data-alto-motion='off']) :where(
+    .workspace-tab:not(:hover, :focus-within, .is-active) .workspace-tab-close,
+    .pane-tab:not(:hover, :focus-within, .active) .pane-tab-close,
+    .workspace-pane-title-control:not(:hover, :focus-within) .workspace-pane-title-rename
+  ) > svg {
+    scale: 0.9;
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .work-target-control {
     transition: max-width var(--motion-smooth) var(--motion-ease-out);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-pane-title-rename {
-    transform: scale(0.9);
-    transition:
-      opacity var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-normal) var(--motion-ease-out),
-      background-color var(--motion-fast) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out);
+  html[data-alto-motion]:not([data-alto-motion='off']) .workspace-split-divider {
+    transition: background-color var(--motion-fast) var(--motion-ease-out);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(
-    .workspace-pane-title-control:hover,
-    .workspace-pane-title-control:focus-within
-  ) .workspace-pane-title-rename {
-    transform: scale(1);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.workspace-split-divider, .vertical-tab-rail-resize) {
-    transition: background-color var(--motion-normal) var(--motion-ease-out);
+  html[data-alto-motion]:not([data-alto-motion='off']) .vertical-tab-rail-resize:not(:focus-visible, :active) {
+    transition: opacity var(--motion-fast) var(--motion-ease-out);
   }
 
   /* One-shot arrival pop for background finished chat indicator (no continuous pulse) */
@@ -783,9 +717,22 @@ html[data-alto-motion='expressive'] {
     .approval-body summary > svg,
     .file-change-chevron,
     .plugin-disclosure svg,
-    .agent-task-chevron
+    .agent-task-chevron,
+    .turn-subagents-chevron,
+    .git-pane-check-chevron,
+    :is(.pr-watcher-feedback, .pull-request-status-detail, .pull-request-thread, .pull-request-stack) > summary > svg:last-child,
+    :is(.composer-model-trigger, .rail-recents-toggle) > .lucide-chevron-down
   ) {
     transition: transform var(--motion-normal) var(--motion-ease-out);
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.composer-model-trigger, .rail-recents-toggle)[aria-expanded='true'] > .lucide-chevron-down {
+    transform: rotate(180deg);
+  }
+
+  /* The rotating SVG's corners can otherwise widen a narrow conversation. */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(.activity-tool-group-summary, .activity-tool-heading) {
+    overflow: clip;
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) :is(
@@ -795,6 +742,16 @@ html[data-alto-motion='expressive'] {
     .agent-task[open] > .agent-task-details
   ) {
     animation: alto-motion-disclosure-in var(--motion-normal) var(--motion-ease-out) backwards;
+  }
+
+  /* A single tool already enters with its outer group. Only fade nested
+     details when they first become visible, never on streamed text updates. */
+  html[data-alto-motion]:not([data-alto-motion='off']) .activity-tool-group-items:not(.is-single) .activity-details {
+    transition: opacity var(--motion-fast) var(--motion-ease-out);
+
+    @starting-style {
+      opacity: 0.45;
+    }
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .approval-card {
@@ -809,38 +766,22 @@ html[data-alto-motion='expressive'] {
     border-color: var(--ui-control-border-hover);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .activity-message-copy {
-    transition:
-      color var(--motion-fast) var(--motion-ease-out),
-      background-color var(--motion-fast) var(--motion-ease-out),
-      opacity var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .activity-message-copy:active {
-    transform: scale(var(--motion-icon-press));
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .activity-message-copy.is-copied > svg {
-    animation: alto-motion-check-pop var(--motion-smooth) var(--motion-ease-spring) backwards;
+  /* Lucide's Check fits in a single 24-unit dash. Only animate the new mark. */
+  html[data-alto-motion]:not([data-alto-motion='off']) :is(
+    .activity-message-copy.is-copied, .activity-detail-toolbar .is-copied,
+    .working-directory-icon-action, .cordis-code-block-actions button
+  ) > .lucide-check > path {
+    stroke-dasharray: 24;
+    animation: alto-motion-check-draw var(--motion-normal) var(--motion-ease-snap) backwards;
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block figcaption button {
     opacity: 0.68;
-    transition:
-      opacity var(--motion-fast) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out),
-      background-color var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block:hover figcaption button,
   html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block figcaption button:focus-visible {
     opacity: 1;
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .cordis-code-block figcaption button:active {
-    transform: scale(var(--motion-icon-press));
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .activity-markdown :is(
@@ -862,20 +803,19 @@ html[data-alto-motion='expressive'] {
       background-color var(--motion-fast) var(--motion-ease-out);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:hover {
-    transform: translate(-50%, -2px) scale(1.04);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:active {
-    transform: translate(-50%, 0) scale(0.95);
-  }
-
   html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest > svg {
-    transition: transform var(--motion-normal) var(--motion-ease-out);
+    transition:
+      translate var(--motion-release-time) var(--motion-ease-out),
+      scale var(--motion-release-time) var(--motion-ease-snap);
   }
 
-  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:hover > svg {
-    transform: translateY(1.5px);
+  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:hover:not(:active) > svg {
+    translate: 0 1.5px;
+  }
+
+  html[data-alto-motion]:not([data-alto-motion='off']) .conversation-jump-latest.is-visible:active > svg {
+    scale: var(--motion-icon-press);
+    transition-duration: var(--motion-press-time);
   }
 
   /* -------------------------------------------------------------------------
@@ -932,17 +872,6 @@ html[data-alto-motion='expressive'] {
       background-color var(--motion-fast) var(--motion-ease-out),
       opacity var(--motion-fast) ease,
       transform var(--motion-fast) var(--motion-ease-out);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.steer-edit-button, .steer-now, .steer-remove, .steer-edit-actions button) {
-    transition:
-      background-color var(--motion-fast) var(--motion-ease-out),
-      color var(--motion-fast) var(--motion-ease-out),
-      transform var(--motion-fast) var(--motion-ease-snap);
-  }
-
-  html[data-alto-motion]:not([data-alto-motion='off']) :is(.steer-edit-button, .steer-now, .steer-remove, .steer-edit-actions button):active:not(:disabled) {
-    transform: scale(var(--motion-press));
   }
 
   html[data-alto-motion]:not([data-alto-motion='off']) .scrollback-tick::after {

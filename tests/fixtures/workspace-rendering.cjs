@@ -10,6 +10,7 @@ async function check() {
     stdin: { resolveDir: process.cwd(), sourcefile: 'workspace-rendering-check.tsx', loader: 'tsx', contents: `
       import React,{Profiler,useEffect} from 'react';
       import {createRoot,flushSync} from 'react-dom/profiling';
+      import motionPlugin from './program/plugins/interface-motion.client';
       import layoutPlugin from './program/plugins/workspace-layout.client';
       import groupsPlugin from './program/plugins/workspace-tab-groups.client';
       import verticalPlugin from './program/plugins/vertical-tabs.client';
@@ -40,7 +41,7 @@ async function check() {
       const publish=(running,finished)=>flushSync(()=>{status={revision:status.revision+1,running,finished};for(const listener of listeners)listener()});
       const Placeholder=()=>null;
       const ui={subscribe:()=>()=>{},snapshot:()=>0,component:()=>Placeholder,renderer:()=>undefined,contributionRenderer:()=>undefined,
-        overlays:{open:()=>{},close:()=>{}},registerSurface:(_owner,_id,component)=>{Surface=component},
+        overlays:{open:()=>{},close:()=>{}},registerSurface:(_owner,_id,component)=>{Surface=component},registerSettingsPage:()=>{},
         registerStyle:(owner,id,css)=>owner.effect(()=>{const element=document.createElement('style');element.dataset.pluginStyle=id;element.textContent=css;document.head.append(element);return()=>element.remove()})};
       const ctx={provide:(name,value)=>{if(name==='clientVerticalTabs')vertical=value;else registry=value},clientUi:ui,clientHost:host,
         clientSession:{snapshot:()=>state,subscribe:()=>()=>{}},clientThreadStatus:statusStore,
@@ -63,6 +64,13 @@ async function check() {
       window.originalDraft=document.getElementById('draft-pane-99');originalDraft.value='Keep this message';originalDraft.focus();
       window.split=direction=>flushSync(()=>registry.splitFocused(direction,'test'));
       window.divider=()=>[...document.querySelectorAll('.workspace-view:not([hidden]) .workspace-split-divider')].at(-1);
+      window.enableMotion=()=>motionPlugin(owner(),{defaultLevel:'subtle'});
+      window.holdDivider=()=>{
+        const animation=divider().previousElementSibling.getAnimations().find(a=>a.animationName==='alto-motion-split-unfold'||a.transitionProperty==='flex-basis');
+        animation.pause();
+        animation.currentTime=animation.effect.getTiming().duration*0.25;
+        return dividerState();
+      };
       window.dividerState=()=>{
         const handle=divider();
         const bounds=handle.getBoundingClientRect(),horizontal=handle.getAttribute('aria-orientation')==='vertical';
@@ -93,7 +101,7 @@ async function check() {
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
     loader: { '.css': 'text' }, define: { 'process.env.NODE_ENV': '"production"' },
   })
-  const css = (await Promise.all(['src/client/styles.css', 'program/plugins/ui/default.css', 'program/plugins/theme.css', 'program/plugins/thread-status.css', 'program/plugins/interface-motion.css'].map(file => fs.readFile(file, 'utf8')))).join('\n').replace(/@import[^;]+;/g, '')
+  const css = (await Promise.all(['src/client/styles.css', 'program/plugins/ui/default.css', 'program/plugins/theme.css', 'program/plugins/thread-status.css'].map(file => fs.readFile(file, 'utf8')))).join('\n').replace(/@import[^;]+;/g, '')
   const server = http.createServer((_request, response) => response.end('<!doctype html><style>' + css + '\n#root{height:100vh}textarea{width:100%}</style><div id="root"></div>'))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const window = new BrowserWindow({ show: false, width: 1200, height: 760, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, backgroundThrottling: false } })
@@ -135,19 +143,30 @@ async function check() {
     // Drag both axes, including a nested split in a narrow window. Use real
     // mouse events so previewing outside the hit area needs pointer capture.
     window.webContents.debugger.attach('1.3')
-    await run("document.documentElement.dataset.altoMotion='subtle'")
+    await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+    await run('enableMotion()')
     for (const direction of ['horizontal', 'vertical']) {
       const horizontal = direction === 'horizontal'
       if (!horizontal) window.setContentSize(580, 720)
-      await run(`split('${direction}')`)
+      const entering = await run(`split('${direction}');Promise.resolve().then(holdDivider)`)
       await settle()
       const activeTab = (await run('inspect()')).activeTabs
       assert.deepEqual(activeTab, [['tab-98', ['thread-98'], horizontal ? ['test', 'test'] : ['test', 'test', 'test']]])
-      const start = await run('reset();dividerState()')
       const mouse = (type, delta, point = start, clickCount = 1) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount,
         x: point.x + (horizontal ? delta + 3 : 0), y: point.y + (horizontal ? 0 : delta + 3),
       })
+      assert.ok(entering.size > entering.extent * 0.51, 'The divider is still unfolding')
+      await mouse('mousePressed', 0, entering)
+      await mouse('mouseMoved', -30, entering)
+      await settle()
+      assert.ok(Math.abs((await run('dividerState()')).size - entering.size + 30) < 1, 'A drag takes over from the displayed entrance position')
+      assert.equal(await run("divider().parentElement.hasAttribute('data-motion-split-enter')"), false)
+      await run('window.dispatchEvent(new Event("blur"))')
+      await mouse('mouseReleased', -30, entering)
+      await settle()
+      const start = await run('reset();dividerState()')
+      assert.ok(Math.abs(start.size - start.extent / 2) < 1, 'Cancelling an interrupted entrance restores the saved ratio')
       await mouse('mousePressed', 0)
       for (const delta of [12, 44, 80]) {
         await mouse('mouseMoved', delta)
@@ -175,9 +194,13 @@ async function check() {
       await mouse('mouseReleased', 0, cancelled, 2)
       await settle()
       assert.equal((await run('dividerState()')).value, 50, 'Double-click resets the split')
-      await run(`divider().dispatchEvent(new KeyboardEvent("keydown",{key:"${horizontal ? 'ArrowRight' : 'ArrowDown'}",bubbles:true}))`)
+      await run('divider().previousElementSibling.getAnimations().forEach(a=>a.finish())')
+      const moving = await run(`divider().dispatchEvent(new KeyboardEvent("keydown",{key:"${horizontal ? 'ArrowRight' : 'ArrowDown'}",bubbles:true}));Promise.resolve().then(holdDivider)`)
+      assert.equal(moving.value, 54, 'Keyboard resize remains available after a cancelled drag')
+      await mouse('mousePressed', 0, moving)
+      await mouse('mouseReleased', 16, moving)
       await settle()
-      assert.equal((await run('dividerState()')).value, 54, 'Keyboard resize remains available after a cancelled drag')
+      assert.ok(Math.abs((await run('dividerState()')).size - moving.size - 16) < 1, 'Release takes over a keyboard resize without jumping to its target')
     }
     const { mounts } = await run('inspect()')
     assert.deepEqual(await run('teardown()'), { listeners: 0, disposals: mounts })

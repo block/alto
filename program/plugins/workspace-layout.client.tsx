@@ -1528,19 +1528,23 @@ function SplitDivider({
     const horizontal = split.direction === 'horizontal'
     const extent = horizontal ? bounds.width : bounds.height
     if (!extent) return
-    const axis = horizontal ? 'clientX' : 'clientY'
-    const origin = event[axis]
-    const { pointerId } = event
     event.preventDefault()
     const root = document.documentElement
+
+    // Grab the divider where it is on screen, even during an entrance or
+    // keyboard resize. Only interrupt animations that own this branch's size.
+    const motion = first.getAnimations().filter(({ effect }) =>
+      effect instanceof KeyframeEffect && effect.getKeyframes().some(frame => 'flexBasis' in frame))
 
     // Preview only this branch. Publishing a layout on each move would also
     // render the tab strip and persist the entire workspace for every sample.
     cancelResize.current = trackResizeDrag({
       handle,
-      pointerId,
+      pointer: event,
+      axis: horizontal ? 'clientX' : 'clientY',
       initial: split.ratio,
-      valueAt: pointer => Math.max(0.2, Math.min(0.8, split.ratio + (pointer[axis] - origin) / extent)),
+      rendered: motion.length ? first.getBoundingClientRect()[horizontal ? 'width' : 'height'] / extent : split.ratio,
+      resizeBy: (start, delta) => Math.max(0.2, Math.min(0.8, start + delta / extent)),
       preview: ratio => {
         first.style.flexBasis = ratio * 100 + '%'
         handle.setAttribute('aria-valuenow', String(Math.round(ratio * 100)))
@@ -1556,6 +1560,7 @@ function SplitDivider({
     })
     root.classList.add('is-resizing-workspace-pane')
     root.classList.toggle('is-resizing-workspace-rows', !horizontal)
+    for (const animation of motion) animation.cancel()
   }
 
   const keyResize = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {

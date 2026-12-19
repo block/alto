@@ -287,7 +287,7 @@ function SearchPalette({
               role="option"
               aria-selected={index === activeIndex}
               disabled={item.disabled}
-              onMouseEnter={() => setActiveIndex(index)}
+              onMouseMove={() => { if (index !== activeIndex) setActiveIndex(index) }}
               onClick={() => select(item)}
               key={item.id}
             >

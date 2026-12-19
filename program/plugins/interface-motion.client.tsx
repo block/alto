@@ -109,6 +109,7 @@ class MotionController {
         activeCleanups.delete(cleanup)
         window.clearTimeout(timer)
         split.removeEventListener('animationend', onAnimationEnd)
+        split.removeEventListener('animationcancel', onAnimationEnd)
         delete split.dataset.motionSplitEnter
       }
 
@@ -120,6 +121,7 @@ class MotionController {
 
       const timer = window.setTimeout(cleanup, SPLIT_ENTER_FALLBACK_MS)
       split.addEventListener('animationend', onAnimationEnd)
+      split.addEventListener('animationcancel', onAnimationEnd)
       activeCleanups.add(cleanup)
     }
 

@@ -228,7 +228,7 @@ function VerticalTabRail({ strip, navigation, tools, controller }: WorkspaceTabR
   // frame writes one width, so the panes beside the rail lay out with it.
   useLayoutEffect(() => {
     const element = rail.current
-    if (!element) return
+    if (!element || resizing) return
     const darwin = document.documentElement.dataset.desktopPlatform === 'darwin'
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const titleInset = darwin ? DARWIN_HIDDEN_TITLE_INSET : HIDDEN_TITLE_INSET
@@ -322,9 +322,14 @@ function VerticalTabRail({ strip, navigation, tools, controller }: WorkspaceTabR
       unsubscribePreview()
       unsubscribe()
       if (frame !== undefined) cancelAnimationFrame(frame)
-      rest()
+      // A pointer resize can take over between spring frames. The drag
+      // already captured the visible width, so release the inline override.
+      if (moving) {
+        controller.reportVisibleFraction(target())
+        rest()
+      }
     }
-  }, [controller])
+  }, [controller, resizing])
 
   // Tool flyouts open beside the rail while it hosts the top bar's tools. The
   // edge is skipped while the rail moves, since a document-wide property
@@ -354,15 +359,16 @@ function VerticalTabRail({ strip, navigation, tools, controller }: WorkspaceTabR
   useLayoutEffect(() => () => cancelResize.current?.(), [controller, collapsed, hidden, preferences.width])
   const beginResize = (event: PointerEvent<HTMLDivElement>): void => {
     const element = rail.current
-    if (!element || event.button !== 0 || cancelResize.current) return
+    if (!element || event.button !== 0 || cancelResize.current || controller.preview() !== undefined) return
     event.preventDefault()
     const handle = event.currentTarget
-    const origin = event.clientX
     cancelResize.current = trackResizeDrag({
       handle,
-      pointerId: event.pointerId,
+      pointer: event,
+      axis: 'clientX',
       initial: preferences.width,
-      valueAt: pointer => clampRailWidth(preferences.width + pointer.clientX - origin),
+      rendered: element.offsetWidth,
+      resizeBy: (start, delta) => clampRailWidth(start + delta),
       preview: width => {
         element.style.setProperty('--vertical-tab-rail-width', width + 'px')
         handle.setAttribute('aria-valuenow', String(width))
