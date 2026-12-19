@@ -468,10 +468,12 @@ describe('client style contract', () => {
     expect(toolbarCss).toMatch(/:where\(\.alto-toolbar-actions\)\s*\{[^}]*gap: var\(--space-2\);/s)
     expect(toolbarCss).toMatch(/\.alto-icon-button\s*\{[^}]*--alto-icon-button-size: var\(--alto-toolbar-control-size\);[^}]*--alto-icon-button-radius: var\(--radius-pill\);/s)
     expect(toolbarCss).toMatch(/\.alto-toolbar-picker > select\s*\{[^}]*color: var\(--muted\);[^}]*font-size: var\(--alto-toolbar-font-size\);/s)
-    expect(toolbarCss).toMatch(/\.alto-toolbar-modes > button\s*\{[^}]*height: var\(--alto-toolbar-control-size\);[^}]*color: var\(--muted\);[^}]*font-size: var\(--alto-toolbar-font-size\);/s)
-    expect(toolbarCss).toMatch(/\.alto-icon-button\[aria-pressed="true"\]:not\(:disabled\)\s*\{[^}]*background: transparent;/s)
-    expect(toolbarCss).toMatch(/\.alto-toolbar-modes > button\.is-active\s*\{[^}]*color: var\(--muted\);/s)
-    expect(toolbarCss).toMatch(/\.alto-toolbar-modes > button:first-child\.is-active\s*\{[^}]*background: var\(--panel-soft\);/s)
+    expect(toolbarCss).toMatch(/:where\(\.alto-toolbar-modes\) > button\s*\{[^}]*height: var\(--alto-toolbar-control-size\);[^}]*color: var\(--muted\);[^}]*font-size: var\(--alto-toolbar-font-size\);/s)
+    expect(toolbarCss).toMatch(/\.alto-icon-button:where\(\[aria-pressed="true"\]:not\(:disabled\)\)\s*\{[^}]*background: var\(--panel-soft\);/s)
+    expect(toolbarCss).toMatch(/:where\(\.alto-toolbar-modes\) > button:where\(\.is-active, \[aria-pressed="true"\]\)\s*\{[^}]*background: var\(--panel-soft\);/s)
+    expect(toolbarCss).not.toMatch(/\.alto-toolbar-modes[^{]*:(first|last|nth)-child/)
+    expect(diffClient).toContain('<DiffLayoutControl label="Diff layout"')
+    expect(codeTourClient).toContain('<DiffLayoutControl label="Tour diff layout"')
     expect(toolbarCss).toMatch(/\.alto-toolbar-picker\.has-leading-icon > svg:first-child:not\(:last-child\)\)\s*\{[^}]*left: 10px;/s)
 
     for (const client of [diffClient, codeTourClient, sourceClient, markdownClient, pdfClient, browserClient]) {
@@ -494,7 +496,7 @@ describe('client style contract', () => {
     expect(workspaceClient).toContain("`${String(paneToolbarCss)}\\n${String(styles)}`")
 
     expect(diffCss).toMatch(/\.diff-review-overlay-panel\s*\{[^}]*width: min\(90%, 1280px\);[^}]*height: min\(90%, 900px\);/s)
-    expect(diffCss).toMatch(/@container \(max-width: 540px\)[\s\S]*?\.diff-viewer-summary\s*\{[^}]*display: none;[\s\S]*?\.diff-viewer-commit-picker\s*\{[^}]*flex: 1 1 auto;[^}]*min-width: 0;/s)
+    expect(diffCss).toMatch(/@container \(max-width: 540px\)[\s\S]*?\.diff-viewer-summary\s*\{[^}]*display: none;[\s\S]*?\.diff-viewer-commit-picker\s*\{[^}]*flex: 1 1 auto;[^}]*min-width: var\(--control-icon\);/s)
   })
 
   it('keeps code tours readable in full and narrow panes', async () => {

@@ -33,16 +33,45 @@ async function check() {
       let documentValue={id:'perf-document',title:'Large review',workspace:'/repo',patch,createdAt:'2026-11-06T12:00:00Z'};
       window.fixtureSize={files:fileCount,lines:fileCount*lineCount,bytes:new TextEncoder().encode(patch).byteLength};
       window.requests=[];window.sent=[];
-      const host={call:async(method,payload)=>{requests.push({method,payload});throw new Error('Unexpected local read '+method)}};
-      const session={snapshot:()=>({threadId:'chat-a',turn:{tag:'idle'}}),send:async draft=>sent.push(draft),steer:async()=>{}};
+      const host={call:async(method,payload)=>{
+        requests.push({method,payload});
+        if(method==='diff-viewer.create')return {id:documentValue.id,resource:'snapshot'};
+        if(method==='diff-viewer.read')return documentValue;
+        if(method==='diff-viewer.commits')return [];
+        throw new Error('Unexpected local read '+method);
+      }};
+      const session={snapshot:()=>({threadId:'chat-a',turn:{tag:'idle'},session:{workspace:'/repo'}}),send:async draft=>sent.push(draft),steer:async()=>{}};
       context.provide('clientUi',ui);context.provide('clientHost',host);
-      context.provide('clientWorkspaceLayout',{registerPaneKind:()=>{},paneTargets:()=>[{workspaceId:'workspace-a',paneId:'chat-a',focused:false,session}],focusPane:()=>true});
+      let Pane;
+      context.provide('clientWorkspaceLayout',{registerPaneKind:(_,kind)=>{Pane=kind.renderer},paneTargets:()=>[{workspaceId:'workspace-a',paneId:'chat-a',focused:false,session}],focusPane:()=>true});
       localStorage.setItem('alto.diff-review-comments.v1:perf-document',JSON.stringify([{
         id:'saved-note',itemId:'perf-document:0:0',path:'src/file-000.ts',side:'additions',start:3,end:3,body:'Saved review note.',createdAt:'2026-11-06T12:00:00Z',
       }]));
       let Content;
       function render(){flushSync(()=>root.render(<div className="fixture-diff" hidden={!visible}><Content document={documentValue} workspaceId="workspace-a" visible={visible} onRefresh={()=>{}}/></div>))}
       window.setVisible=value=>{visible=value;render()};
+      window.showPane=()=>flushSync(()=>root.render(
+        <div className="fixture-diff workspace-typed-pane" style={{width:320}}>
+          <Pane workspaceId="workspace-a" pane={{id:'pane',kind:'diff-viewer',workspace:'/repo'}} visible focused/>
+        </div>
+      ));
+      window.openReview=()=>{
+        const Review=ui.component('chat.file-review-action');
+        const Overlay=ui.rootRenderers().find(entry=>entry.id==='diff-review-overlay').renderer;
+        flushSync(()=>root.render(<><Review session={session} activityId="activity" files={[]}/><Overlay/></>));
+        document.querySelector('[aria-label="Open diff review"]').click();
+      };
+      window.layoutButtons=()=>[...document.querySelectorAll('.diff-viewer-style button')];
+      window.layoutState=()=>layoutButtons().map(button=>{
+        const {backgroundColor,color,boxShadow,borderRadius}=getComputedStyle(button);
+        return {width:button.offsetWidth,height:button.offsetHeight,backgroundColor,color,boxShadow,borderRadius};
+      });
+      window.toolbarFits=()=>{
+        const bar=document.querySelector('.diff-viewer-toolbar'), rect=bar.getBoundingClientRect();
+        const end=rect.right-parseFloat(getComputedStyle(bar).paddingRight);
+        const boxes=[...bar.querySelectorAll('select,button')].map(node=>node.getBoundingClientRect());
+        return boxes.every((box,index)=>box.width>=24 && box.left>=(boxes[index-1]?.right??rect.left) && box.right<=end);
+      };
       window.refreshMetadata=()=>{documentValue={...documentValue,title:'Updated review title'};render()};
       window.refreshPatch=()=>{documentValue={...documentValue,patch:patch.replaceAll('changed','working-tree-refresh')};render()};
       window.changeDocument=()=>{documentValue={...documentValue,id:'perf-document-'+(++revision),patch:patch.replaceAll('changed','revision-'+revision)};render()};
@@ -130,13 +159,26 @@ async function check() {
     assert.equal(layout.radius,'12px')
     assert.notEqual(layout.clip,'none')
     assert.ok(layout.width<=1100&&layout.scroll<=1100)
-    await run("document.querySelector('.diff-viewer-style button:last-child').click();document.documentElement.dataset.altoTheme='dark'")
+    const unified = await run('layoutState()')
+    await run('layoutButtons()[1].click()')
+    await until(`codeRoots().some(root=>root.querySelector('pre[data-diff-type="split"]'))`)
+    const split = await run('layoutState()')
+    assert.notEqual(unified[0].backgroundColor, unified[1].backgroundColor)
+    assert.deepEqual(split, [unified[1],unified[0]], 'Changing layout swaps the selected paint without changing button sizes')
+    assert.equal(await run('__diffPerf.parseCalls'), measurements.refreshed.parseCalls)
+    await run("document.documentElement.dataset.altoTheme='dark'")
     await frames()
     await capture('split-dark')
     win.setContentSize(420,820)
-    await run("document.querySelector('[aria-label=\"Hide changed files\"]').click()")
+    await until("!!document.querySelector('[aria-label=\"Show changed files\"]')")
     await frames()
     await capture('narrow-dark')
+    assert.ok(await run('layoutButtons().every(button=>button.offsetWidth>0)'), 'Narrow reviews retain both layout choices')
+    await run("document.querySelector('[aria-label=\"Show changed files\"]').click()")
+    await until("!!document.querySelector('.file-tree')")
+    win.setContentSize(380,820)
+    await frames()
+    assert.ok(await run("!!document.querySelector('.file-tree')"),'Resizing respects a manually opened file list')
     await run('changeDocument()')
     await until("!!document.querySelector('.diff-viewer-code')&&!document.querySelector('.diff-review-comment')")
     measurements.revision=await run('metrics()')
@@ -159,6 +201,45 @@ async function check() {
       assert.equal(measurements.refreshed.parseCalls,2,'Changed patch bytes parse once even when the document id stays the same')
       assert.equal(measurements.revision.parseCalls,3,'A new immutable document parses exactly once')
     }
+    // Workspace Layout installs its copy after Appearance, even in a wide
+    // window where the pane still reserves room for the split controls.
+    const toolbarCss = await fs.readFile('src/client/pane-toolbar.css', 'utf8')
+    await run(`document.head.append(Object.assign(document.createElement('style'),{textContent:${JSON.stringify(toolbarCss)}}))`)
+    win.setContentSize(1100,820)
+    await run('showPane()')
+    await until("!!document.querySelector('[aria-label=\"Show changed files\"]')")
+    assert.ok(await run('toolbarFits()'), 'The compact revision picker stays clear of file and pane actions')
+    win.setContentSize(320,820)
+    await run('openReview()')
+    await until(`codeRoots().some(root=>root.querySelector('pre[data-diff-type="single"]'))`)
+    await run("Promise.all(document.querySelector('.diff-review-overlay-panel').getAnimations().map(a=>a.finished)).then(()=>true)")
+    await frames()
+    await capture('overlay-compact')
+    assert.equal(await run('document.activeElement===layoutButtons()[0]'), true, 'Tab navigation starts in the review')
+    assert.ok(await run('toolbarFits()'), 'The revision picker and all actions fit in a compact review')
+    const key = async keyCode => {
+      win.webContents.sendInputEvent({type:'keyDown', keyCode})
+      if (keyCode==='Enter') win.webContents.sendInputEvent({type:'char', keyCode:'\r'})
+      win.webContents.sendInputEvent({type:'keyUp', keyCode})
+      await frames()
+    }
+    await key('Tab')
+    assert.equal(await run('document.activeElement===layoutButtons()[1]'),true)
+    await key('Enter')
+    await until(`codeRoots().some(root=>root.querySelector('pre[data-diff-type="split"]'))`)
+    assert.deepEqual(await run('layoutButtons().map(button=>button.ariaPressed)'),['false','true'])
+    await run('selectLine()')
+    await until("!!document.querySelector('.diff-review-draft textarea')")
+    await run(`typeDraft('Keep my note');layoutButtons()[0].focus();layoutButtons()[0].click()`)
+    await until(`codeRoots().some(root=>root.querySelector('pre[data-diff-type="single"]'))`)
+    assert.deepEqual(await run('layoutButtons().map(button=>button.ariaPressed)'),['true','false'])
+    await key('Escape')
+    assert.equal(await run('document.activeElement.value'), 'Keep my note', 'Escape from the toolbar returns to the unfinished comment')
+    await key('Escape')
+    assert.equal(await run("!!document.querySelector('.diff-review-draft')"),false)
+    assert.equal(await run('document.activeElement===layoutButtons()[0]'),true,'Cancelling a note keeps focus in Review')
+    await key('Escape')
+    await until("!document.querySelector('.diff-review-overlay-panel')")
     await run('teardown()')
     console.log('Diff viewer performance browser checks passed')
   }catch(error){await capture('failure');throw error}

@@ -207,6 +207,7 @@ export function ReviewCommentComposer({
   }, [draft.body, draft.selection])
   const range = normalizedReviewRange(draft.selection.range)
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape') {
       event.preventDefault()
       cancel()

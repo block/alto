@@ -33,7 +33,7 @@
     },
     "program/plugins/diff-viewer.css": {
       "rawFontSize": 1,
-      "rawSpacing": 24,
+      "rawSpacing": 20,
       "rawGeometry": 6
     },
     "program/plugins/file-tree.client.tsx": {

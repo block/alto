@@ -64,7 +64,9 @@
   gap: var(--space-2);
 }
 
-.alto-toolbar-modes > button {
+/* These are fallbacks. Workspace Layout also installs this sheet after
+   appearance styles, so the selected paint must not depend on load order. */
+:where(.alto-toolbar-modes) > button {
   min-width: 0;
   height: var(--alto-toolbar-control-size);
   display: inline-flex;
@@ -83,20 +85,17 @@
   transition: color 140ms ease, background 140ms ease;
 }
 
-.alto-toolbar-modes > button:hover {
+:where(.alto-toolbar-modes) > button:where(:hover:not(:disabled)) {
   color: var(--text);
   background: var(--panel-soft);
 }
 
-.alto-toolbar-modes > button.is-active {
-  color: var(--muted);
-}
-
-.alto-toolbar-modes > button:first-child.is-active {
+:where(.alto-toolbar-modes) > button:where(.is-active, [aria-pressed="true"]) {
+  color: var(--text-strong);
   background: var(--panel-soft);
 }
 
-.alto-toolbar-modes > button:focus-visible {
+:where(.alto-toolbar-modes) > button:focus-visible {
   outline: 2px solid var(--accent-focus);
   outline-offset: -2px;
 }
@@ -171,17 +170,12 @@
   height: calc(var(--control-compact) / 2);
 }
 
-:where(.alto-toolbar, .alto-pane-toolbar) .alto-icon-button:hover:not(:disabled) {
+:where(.alto-toolbar, .alto-pane-toolbar) .alto-icon-button:where(:hover:not(:disabled)) {
   color: var(--text);
   background: var(--panel-soft);
 }
 
-:where(.alto-toolbar, .alto-pane-toolbar) .alto-icon-button[aria-pressed="true"]:not(:disabled) {
-  color: var(--muted);
-  background: transparent;
-}
-
-:where(.alto-toolbar, .alto-pane-toolbar) .alto-icon-button[aria-pressed="true"]:hover:not(:disabled) {
+:where(.alto-toolbar, .alto-pane-toolbar) .alto-icon-button:where([aria-pressed="true"]:not(:disabled)) {
   color: var(--text);
   background: var(--panel-soft);
 }

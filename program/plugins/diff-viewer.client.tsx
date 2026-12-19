@@ -2,11 +2,14 @@ import { paneToolbarStyles } from './pane-toolbar.js'
 import { uiStyles } from './ui/appearance.js'
 import {
   ChevronDown,
+  Columns2,
   FileDiff,
+  GitCommit,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Rows2,
   Send,
   TextWrap,
   X,
@@ -14,6 +17,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -83,7 +87,37 @@ import {
 import { useViewerActivated } from './viewer-activation.js'
 import styles from './diff-viewer.css'
 
-type DiffStyle = 'unified' | 'split'
+export type DiffStyle = 'unified' | 'split'
+
+const layouts = [
+  { value: 'unified', label: 'Unified', Icon: Rows2 },
+  { value: 'split', label: 'Split', Icon: Columns2 },
+] as const
+
+export function DiffLayoutControl({ label, value, onChange }: {
+  label: string
+  value: DiffStyle
+  onChange: (value: DiffStyle) => void
+}): ReactNode {
+  return (
+    <div className={`${paneToolbarStyles.modes} diff-viewer-style`} role="group" aria-label={label}>
+      {layouts.map(({ value: layout, label: name, Icon }) => (
+        <button
+          key={layout}
+          type="button"
+          className={uiStyles.segment}
+          title={name}
+          aria-label={name}
+          aria-pressed={value === layout}
+          onClick={() => onChange(layout)}
+        >
+          <Icon size={14} strokeWidth={1.6} aria-hidden="true" />
+          <span>{name}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
 
 ensureAltoSharedCodeTheme()
 const DIFF_REVIEW_OVERLAY_ID = 'diff-review'
@@ -235,12 +269,28 @@ function DiffViewerPane({
   const [sendProblem, setSendProblem] = useState<string>()
   const [sending, setSending] = useState(false)
   const [activeTreePath, setActiveTreePath] = useState<string>()
-  const [filesVisible, setFilesVisible] = useState(true)
+  const paneRef = useRef<HTMLElement>(null)
+  const [filesFit, setFilesFit] = useState(false)
+  const [showFiles, setShowFiles] = useState<boolean>()
+  const filesVisible = showFiles ?? filesFit
   const viewer = useRef<CodeViewHandle<ReviewComment>>(null)
   const explorerState = useSyncExternalStore(explorers.subscribe, explorers.snapshot, explorers.snapshot)
   const theme = useThemeAppearance()
   const hasDraft = draft !== undefined
   const suppliedDocumentId = suppliedDocument?.id
+
+  // Leave about 310px for code beside the 170px file tree. An explicit
+  // choice takes precedence for the rest of this review.
+  useLayoutEffect(() => {
+    const element = paneRef.current
+    if (!element || !visible || showFiles !== undefined) return
+    setFilesFit(element.clientWidth >= 480)
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setFilesFit(entry.contentRect.width >= 480)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [visible, showFiles])
 
   useEffect(() => {
     onDraftChange?.(hasDraft)
@@ -407,13 +457,13 @@ function DiffViewerPane({
     }
   }
 
-  const selectedCommitIsRecent = commitRef !== undefined
-    && recentCommitChoices.some((commit) => commit.sha === commitRef)
+  const selectedCommit = recentCommitChoices.find((commit) => commit.sha === commitRef)
+  const defaultRevision = pane.resource && resourceCommit === undefined ? 'Review snapshot' : 'Working tree'
 
   const Explorer = explorerState.explorer?.component
   const explorerAvailable = Boolean(Explorer && document && diffPaths.length > 0)
   return (
-    <section className={`${clientStyles.pane} diff-viewer-pane${presentation === 'pane' ? '' : ` is-${presentation}`}`}>
+    <section ref={paneRef} className={`${clientStyles.pane} diff-viewer-pane${presentation === 'pane' ? '' : ` is-${presentation}`}`}>
       <header className={`${clientStyles.paneHeader} ${paneToolbarStyles.pane} diff-viewer-toolbar`}>
         {suppliedDocument ? (
           <div className={`${paneToolbarStyles.title} diff-viewer-summary`} title={suppliedDocument.title}>
@@ -421,18 +471,18 @@ function DiffViewerPane({
             <span>{suppliedDocument.title}</span>
           </div>
         ) : <label
-          className={`${paneToolbarStyles.picker} diff-viewer-commit-picker`}
+          className={`${paneToolbarStyles.picker} diff-viewer-commit-picker has-leading-icon`}
         >
+          <GitCommit size={13} strokeWidth={1.7} aria-hidden="true" />
           <select
             className={uiStyles.field}
             value={commitRef ?? ''}
+            title={selectedCommit?.subject ?? commitRef ?? defaultRevision}
             aria-label="Choose diff revision"
             onChange={(event) => setCommitRef(event.target.value || undefined)}
           >
-            <option value="">
-              {pane.resource && resourceCommit === undefined ? 'Review snapshot' : 'Working tree'}
-            </option>
-            {commitRef && !selectedCommitIsRecent && (
+            <option value="">{defaultRevision}</option>
+            {commitRef && !selectedCommit && (
               <option value={commitRef}>{commitRef}</option>
             )}
             {recentCommitChoices.map((commit) => (
@@ -452,7 +502,7 @@ function DiffViewerPane({
                 title={filesVisible ? 'Hide changed files' : 'Show changed files'}
                 aria-label={filesVisible ? 'Hide changed files' : 'Show changed files'}
                 aria-pressed={filesVisible}
-                onClick={() => setFilesVisible((visible) => !visible)}
+                onClick={() => setShowFiles(!filesVisible)}
               >
                 {filesVisible
                   ? <PanelLeftClose size={14} strokeWidth={1.6} />
@@ -460,10 +510,7 @@ function DiffViewerPane({
               </button>
             </div>
           )}
-          <div className={`${paneToolbarStyles.modes} diff-viewer-style`} role="group" aria-label="Diff layout">
-            <button className={style === 'unified' ? 'is-active' : ''} type="button" onClick={() => setStyle('unified')}>Unified</button>
-            <button className={style === 'split' ? 'is-active' : ''} type="button" onClick={() => setStyle('split')}>Split</button>
-          </div>
+          <DiffLayoutControl label="Diff layout" value={style} onChange={setStyle} />
           <div className={`${paneToolbarStyles.group} diff-viewer-control-group`}>
             <button
               className={clientStyles.iconButton}
@@ -664,12 +711,20 @@ function DiffReviewOverlayDialog({
   }
 
   useEffect(() => {
-    panel.current?.focus({ preventScroll: true })
+    // Tab from the panel itself is a global shortcut to the chat composer.
+    if (hasDraft) return
+    panel.current?.querySelector<HTMLButtonElement>('.diff-viewer-style [aria-pressed="true"]')?.focus({ preventScroll: true })
+  }, [review, hasDraft])
+
+  useEffect(() => {
     const escape = (event: globalThis.KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      const draft = panel.current?.querySelector<HTMLTextAreaElement>('.diff-review-draft textarea')
+      if (draft && event.target === draft) return
       event.preventDefault()
       event.stopPropagation()
-      close()
+      if (draft) draft.focus({ preventScroll: true })
+      else close()
     }
     window.addEventListener('keydown', escape, true)
     return () => window.removeEventListener('keydown', escape, true)

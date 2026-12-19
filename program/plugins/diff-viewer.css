@@ -31,6 +31,23 @@
   --alto-pane-toolbar-end-padding: var(--space-3);
 }
 
+/* Measure the space left after the workspace's pane actions. Embedded and
+   overlay reviews have much more room than a pane of the same width. */
+.diff-viewer-toolbar { container: diff-toolbar / inline-size; }
+
+.diff-viewer-style {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0;
+  padding: calc(var(--space-1) / 2);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-control-fill);
+}
+
+.diff-viewer-style > button.alto-segment { height: var(--control-icon); }
+.diff-viewer-style > button.alto-segment:focus-visible { outline-offset: -2px; }
+.diff-viewer-style > button > svg { display: none; }
+
 .diff-review-overlay-panel .diff-viewer-toolbar {
   min-height: calc(var(--control-default) + var(--space-4));
   height: calc(var(--control-default) + var(--space-4));
@@ -38,6 +55,8 @@
   border-bottom: 1px solid var(--ui-divider);
   background: var(--ui-surface);
 }
+
+.diff-viewer-commit-picker { container: diff-revision / inline-size; }
 
 .diff-viewer-commit-picker > select.alto-field {
   border-color: transparent;
@@ -58,7 +77,7 @@
 
 @container (max-width: 540px) {
   .diff-viewer-toolbar {
-    gap: 6px;
+    gap: var(--space-1);
   }
 
   .diff-viewer-summary {
@@ -67,15 +86,51 @@
 
   .diff-viewer-commit-picker {
     flex: 1 1 auto;
-    min-width: 0;
+    min-width: var(--control-icon);
   }
-
 }
 
-@container (max-width: 420px) {
-  .diff-viewer-style {
-    display: none;
+/* The picker shrinks independently of the layout buttons. Keep the native
+   select interactive when the revision name can't fit next to its icon. */
+@container diff-revision (max-width: 88px) {
+  .diff-viewer-commit-picker.has-leading-icon > select.alto-field { padding-inline: 0; text-indent: 100%; }
+  .diff-viewer-commit-picker > svg:first-child { left: calc(50% - var(--space-4)); }
+  .diff-viewer-commit-picker > svg:last-child { right: calc(50% - var(--space-4)); }
+}
+
+@container diff-revision (max-width: 44px) {
+  .diff-viewer-commit-picker > svg:first-child { left: 50%; transform: translateX(-50%); }
+  .diff-viewer-commit-picker > svg:last-child { display: none; }
+}
+
+@container diff-toolbar (max-width: 340px) {
+  .diff-viewer-toolbar-actions,
+  .diff-viewer-control-group { gap: var(--space-1); }
+  .diff-viewer-style > button.alto-segment { padding-inline: var(--space-2); }
+}
+
+@container diff-toolbar (max-width: 292px) {
+  .diff-viewer-style > button.alto-segment {
+    width: var(--alto-toolbar-control-size);
+    padding: 0;
   }
+  .diff-viewer-style > button > svg { display: block; }
+  .diff-viewer-style > button > span { display: none; }
+}
+
+@container (max-width: 366px) {
+  .diff-viewer-toolbar { gap: 0; }
+}
+
+@container diff-toolbar (max-width: 216px) {
+  .diff-viewer-toolbar-actions {
+    --alto-toolbar-control-size: var(--control-icon);
+    flex-shrink: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .diff-viewer-toolbar-actions,
+  .diff-viewer-control-group { gap: 0; }
 }
 
 .diff-viewer-body {
@@ -242,8 +297,7 @@
 }
 
 @container conversation-column (max-width: 560px) {
-  .diff-viewer-toolbar { gap: 6px; padding-left: 8px; }
-  .diff-viewer-style button { padding-inline: 6px; }
+  .diff-viewer-toolbar { gap: var(--space-1); padding-left: var(--space-2); }
 }
 
 @container conversation-column (max-width: 430px) {

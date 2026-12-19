@@ -14,6 +14,7 @@ async function check() {
       import {flushSync} from 'react-dom';
       import {MoreHorizontal,Pin,Settings,Trash2} from 'lucide-react';
       import {clientStyles} from './src/client/plugin-api';
+      import paneToolbarCss from './src/client/pane-toolbar.css';
       import appearancePlugin from './program/plugins/interface-appearance.client';
       import {Composer} from './program/plugins/ui/composer';
       import {SettingsRow,SettingsSwitch} from './program/plugins/ui/settings';
@@ -23,6 +24,7 @@ async function check() {
         const style=document.createElement('style');style.dataset.pluginStyle=id;style.textContent=css;document.head.append(style);return()=>style.remove();
       })}});
       function Preview(){
+        const [preview,setPreview]=useState(false);
         const [pinned,pin]=useState(false),[open,expand]=useState(false),[motion,setMotion]=useState(false),[draft,setDraft]=useState('Keep this draft while the controls change.');
         return <main className="workspace-layout-root"><div className="workspace-body"><section className="workspace-chat-pane is-focused">
           <header className={clientStyles.paneHeader+' '+clientStyles.paneToolbar} style={{'--alto-pane-toolbar-end-padding':'var(--space-3)'}}>
@@ -44,7 +46,11 @@ async function check() {
               <button id="danger" className={clientStyles.button+' ghost danger'}><Trash2 size={14}/>Remove</button>
               <button id="disabled" className={clientStyles.button+' primary'} disabled>Unavailable</button>
             </div>
-            <div className={clientStyles.toolbar+' fixture-modes'}><div className={clientStyles.toolbarModes}><button id="mode-selected" className="is-active">Source</button><button>Preview</button></div></div>
+            <div className={clientStyles.toolbar+' fixture-modes'}><div className={clientStyles.toolbarModes}>
+              <button id="source" className={preview?'':'is-active'} onClick={()=>setPreview(false)}>Source</button>
+              <button id="preview" className={preview?'is-active':''} onClick={()=>setPreview(true)}>Preview</button>
+            </div></div>
+            <div className="composer-picker-reasoning"><div><button id="reasoning" aria-pressed="true">High</button></div></div>
             <section className="project-settings"><form className="project-settings-form" onSubmit={event=>event.preventDefault()}><h3>Project settings</h3><footer>
               <button id="remove" type="button" className={clientStyles.button+' ghost danger project-settings-remove'}>Remove project</button>
               <button id="save" className={clientStyles.button+' primary project-settings-save'}>Save</button>
@@ -64,6 +70,8 @@ async function check() {
         </section></div></main>;
       }
       const root=createRoot(document.getElementById('root'));flushSync(()=>root.render(<Preview/>));
+      // Workspace Layout registers its copy of the toolbar CSS after Appearance.
+      window.installToolbar=()=>document.head.append(Object.assign(document.createElement('style'),{textContent:paneToolbarCss}));
       window.click=selector=>flushSync(()=>document.querySelector(selector).click());
       window.teardown=()=>{flushSync(()=>root.unmount());for(const cleanup of cleanups.reverse())cleanup()};
       const box=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom}};
@@ -122,7 +130,7 @@ async function check() {
     await run(bundle.outputFiles[0].text)
     await settle()
     const original = await run('composerMetrics()'), originalRow = (await run('layout()')).row
-    await run("window.originalEditor=document.querySelector('[data-cordis-composer-editor]');installAppearance()")
+    await run("window.originalEditor=document.querySelector('[data-cordis-composer-editor]');installAppearance();installToolbar()")
     await settle()
     // The typography pass intentionally changes action-label widths, while the
     // editor, outer surface, Send target, and other target heights stay stable.
@@ -173,12 +181,18 @@ async function check() {
         assert.equal(released.fill, selected.fill, theme + ': persistent icon state stays visible ' + JSON.stringify({ selector, released }))
         await run(`click(${JSON.stringify(selector)})`)
       }
-      const selectedMode = (await sample(['#mode-selected']))['#mode-selected']
-      await force('#mode-selected', ['hover'])
-      assert.equal((await sample(['#mode-selected']))['#mode-selected'].fill, selectedMode.fill, theme + ': selected mode retains its fill on hover')
-      await force('#mode-selected', ['hover', 'active'])
-      assert.notEqual((await sample(['#mode-selected']))['#mode-selected'].fill, selectedMode.fill, theme + ': selected mode still gives pressed feedback')
-      await force('#mode-selected', [])
+      const modes = []
+      for (const selector of ['#source', '#preview', '#reasoning']) {
+        await run(`click(${JSON.stringify(selector)})`)
+        const selected = (await sample([selector]))[selector]
+        if (selector !== '#reasoning') modes.push({ fill: selected.fill, color: selected.color })
+        await force(selector, ['hover'])
+        assert.equal((await sample([selector]))[selector].fill, selected.fill, theme + ': hover preserves selection on ' + selector)
+        await force(selector, ['hover', 'active'])
+        assert.notEqual((await sample([selector]))[selector].fill, selected.fill, theme + ': press gives feedback on ' + selector)
+        await force(selector, [])
+      }
+      assert.deepEqual(modes[0], modes[1], theme + ': selected mode paint is independent of button position')
       for (const selector of ['#primary', '#secondary', '#danger', '#save', '#creator-primary', '#creator-cancel', '#pin', '#legacy', '.send-button']) {
         await force(selector, ['focus', 'focus-visible'])
         await run(`document.querySelector(${JSON.stringify(selector)}).focus({preventScroll:true})`)

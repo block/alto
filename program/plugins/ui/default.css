@@ -3141,9 +3141,10 @@ button.composer-workspace-trigger:focus-visible { color: var(--text); background
   font: var(--ui-weight) var(--type-supporting)/var(--ui-line) var(--sans);
   cursor: pointer;
 }
-.composer-picker-reasoning button:hover:not(:disabled) { background: var(--ui-hover); }
+.composer-picker-reasoning button:where(:hover:not(:disabled)) { background: var(--ui-hover); }
 .composer-picker-reasoning button:disabled { color: var(--ui-text-secondary); cursor: wait; }
 .composer-picker-reasoning button[aria-pressed='true'] { color: var(--ui-text-strong); background: var(--ui-selected); }
+.composer-picker-reasoning button:active:not(:disabled) { background: var(--ui-pressed); }
 .composer-picker-reasoning button:focus-visible { outline-offset: -2px; }
 
 .composer-picker-agent-select { min-width: 0; flex-shrink: 0; display: none; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2) var(--space-2); margin-bottom: var(--space-1); border-bottom: 1px solid var(--ui-divider); }

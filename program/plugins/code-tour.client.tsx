@@ -1,4 +1,5 @@
 import { paneToolbarStyles } from './pane-toolbar.js'
+import { uiStyles } from './ui/appearance.js'
 import {
   ChevronDown,
   GitCommit,
@@ -48,7 +49,7 @@ import {
   type DiffCommitSummary,
   type DiffReviewDocument,
 } from './diff-viewer-api.js'
-import { PIERRE_REVIEW_STYLES } from './diff-viewer.client.js'
+import { DiffLayoutControl, PIERRE_REVIEW_STYLES, type DiffStyle } from './diff-viewer.client.js'
 import {
   ReviewAnnotation,
   ReviewCommentComposer,
@@ -81,7 +82,6 @@ const REVIEW_CHOICE = '@review'
 const TOUR_PROMPT_VERSION = 5
 const EMPTY_REVIEW_ANNOTATIONS: DiffLineAnnotation<ReviewComment>[] = []
 
-type DiffStyle = 'unified' | 'split'
 type TourState =
   | { tag: 'idle' | 'loading' | 'generating' }
   | { tag: 'ready'; document: DiffReviewDocument; tour: CodeTourDocument }
@@ -406,10 +406,10 @@ function TourPane({
     }
   }
 
-  const selectedCommitIsRecent = choice !== BRANCH_CHOICE
-    && choice !== REVIEW_CHOICE
-    && choice !== ''
-    && recentCommits.some((commit) => commit.sha === choice)
+  const selectedCommit = recentCommits.find((commit) => commit.sha === choice)
+  const revisionLabel = choice === BRANCH_CHOICE ? 'Branch vs origin/main'
+    : choice === REVIEW_CHOICE ? 'Review snapshot'
+      : selectedCommit?.subject ?? (choice || 'Working tree')
   const regenerate = (): void => {
     if (state.tag === 'ready') {
       tourCache.delete(tourCacheKey(state.document, {
@@ -430,13 +430,19 @@ function TourPane({
           className={`${paneToolbarStyles.picker} diff-viewer-commit-picker has-leading-icon`}
         >
           <GitCommit size={13} strokeWidth={1.7} aria-hidden="true" />
-          <select value={choice} aria-label="Choose tour revision" onChange={(event) => setChoice(event.target.value)}>
+          <select
+            className={uiStyles.field}
+            value={choice}
+            title={revisionLabel}
+            aria-label="Choose tour revision"
+            onChange={(event) => setChoice(event.target.value)}
+          >
             {pane.resource && commitRefFromDiffResource(pane.resource) === undefined && (
               <option value={REVIEW_CHOICE}>Review snapshot</option>
             )}
             <option value={BRANCH_CHOICE}>Branch vs origin/main</option>
             <option value="">Working tree</option>
-            {choice && choice !== BRANCH_CHOICE && choice !== REVIEW_CHOICE && !selectedCommitIsRecent && (
+            {choice && choice !== BRANCH_CHOICE && choice !== REVIEW_CHOICE && !selectedCommit && (
               <option value={choice}>{choice}</option>
             )}
             {recentCommits.map((commit) => (
@@ -448,10 +454,7 @@ function TourPane({
           <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
         </label>
         <div className={`${paneToolbarStyles.actions} diff-viewer-toolbar-actions`}>
-          <div className={`${paneToolbarStyles.modes} diff-viewer-style`} role="group" aria-label="Tour diff layout">
-            <button className={style === 'unified' ? 'is-active' : ''} type="button" onClick={() => setStyle('unified')}>Unified</button>
-            <button className={style === 'split' ? 'is-active' : ''} type="button" onClick={() => setStyle('split')}>Split</button>
-          </div>
+          <DiffLayoutControl label="Tour diff layout" value={style} onChange={setStyle} />
           <button
             className={clientStyles.iconButton}
             type="button"

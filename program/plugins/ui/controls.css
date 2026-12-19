@@ -153,8 +153,9 @@
 .composer :is(.composer-attach, button.composer-workspace-trigger, .composer-permission-trigger, .composer-model-trigger):active:not(:disabled),
 .send-button.stop:active:not(:disabled) { background: var(--ui-pressed); }
 
-/* Structured toolbar modes predate the shared segment class. */
-.alto-toolbar-modes > button {
+/* Older windows can still load the previous toolbar defaults after this
+   sheet. Keep both the pressed state and the legacy class position-neutral. */
+.alto-toolbar-modes > button:not(:disabled) {
   color: var(--ui-text);
   border-radius: var(--ui-control-radius);
   font-family: var(--ui-font);
@@ -165,16 +166,13 @@
 
 .alto-toolbar-modes > button:hover:not(:disabled) { color: var(--ui-text); background: var(--ui-hover); }
 
-.alto-toolbar-modes > button.is-active,
-.alto-toolbar-modes > button:first-child.is-active,
-.alto-toolbar-modes > button.is-active:hover:not(:disabled) {
+.alto-toolbar-modes > button:is([aria-pressed='true'], .is-active):not(:disabled) {
   color: var(--ui-text-strong);
   background: var(--ui-segment-active);
   box-shadow: var(--shadow-segment-active);
 }
 
-.alto-toolbar-modes > button:active:not(:disabled),
-.alto-toolbar-modes > button.is-active:active:not(:disabled) { background: var(--ui-pressed); }
+.alto-toolbar-modes > button:active:not(:disabled) { background: var(--ui-pressed); }
 
 :is(.alto-button, .button, .alto-icon-button, .icon-button, .alto-toolbar-modes > button):focus-visible,
 .composer :is(.composer-attach, button.composer-workspace-trigger, .composer-permission-trigger, .composer-model-trigger, .send-button):focus-visible {
