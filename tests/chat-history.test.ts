@@ -100,6 +100,20 @@ describe('chat history pages', () => {
     expect(result).toHaveLength(4)
   })
 
+  it('formats an older day once even when the page contains many chats from that day', () => {
+    const day = new Date(2025, 11, 29, 9)
+    const label = day.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
+    const threads = Array.from({ length: CHAT_HISTORY_PAGE_SIZE }, (_, index) => chat(String(index), day.getTime() / 1000 + index))
+    const format = vi.spyOn(Date.prototype, 'toLocaleDateString')
+    try {
+      const groups = groupChatHistory(threads, new Date(2026, 0, 3))
+      expect(format).toHaveBeenCalledTimes(1)
+      expect(groups).toMatchObject([{ label, threads }])
+    } finally {
+      format.mockRestore()
+    }
+  })
+
   it('only loads once for concurrent requests and stops at the end', async () => {
     const pending = deferred<ChatHistoryPage>()
     const read = vi.fn(() => pending.promise)

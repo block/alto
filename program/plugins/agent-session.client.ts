@@ -51,21 +51,29 @@ async function requestChatOpen(host: ClientHostService, id: string, operation: C
   }
 }
 
-const projectedSummaries = new WeakMap<LocalProject[], WeakMap<ThreadSummary[], ThreadSummary[]>>()
+const projectedSummaries = new WeakMap<LocalProject[], {
+  lists: WeakMap<ThreadSummary[], ThreadSummary[]>
+  entries: WeakMap<ThreadSummary, ThreadSummary>
+}>()
 const mergedThreadLists = new WeakMap<ThreadSummary[], WeakMap<ThreadSummary[], ThreadSummary[]>>()
 
 function agentSummaries(projects: LocalProject[], threads: ThreadSummary[]): ThreadSummary[] {
-  let histories = projectedSummaries.get(projects)
-  if (!histories) projectedSummaries.set(projects, histories = new WeakMap())
-  let summaries = histories.get(threads)
+  let cache = projectedSummaries.get(projects)
+  if (!cache) projectedSummaries.set(projects, cache = { lists: new WeakMap(), entries: new WeakMap() })
+  const { lists, entries } = cache
+  let summaries = lists.get(threads)
   if (!summaries) {
-    // All mounted panes share these immutable inputs. A catalog timestamp
-    // change should project its history once, rather than once per pane.
+    // Catalog patches keep unmodified rows by reference. A timestamp change
+    // in one chat should only repeat project matching for that row.
     summaries = threads.map((thread) => {
+      const previous = entries.get(thread)
+      if (previous) return previous
       const project = projectForWorkspace(projects, thread.cwd)
-      return project ? { ...thread, projectId: project.id } : thread
+      const summary = project ? { ...thread, projectId: project.id } : thread
+      entries.set(thread, summary)
+      return summary
     })
-    histories.set(threads, summaries)
+    lists.set(threads, summaries)
   }
   return summaries
 }

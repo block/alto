@@ -61,6 +61,36 @@ describe('durable tab names', () => {
     expect(publish).not.toHaveBeenCalled()
     expect(store.conversations()[0]?.titles).toEqual(['relnotes'])
   })
+
+  it('updates active tabs without serializing closed chats and persists subsequent metadata changes', async () => {
+    const { store, file, publish } = await history()
+    store.observe(layout('Archived', thread('closed')))
+    const current = layout('Working', { ...thread(), gitInfo: { branch: 'first' } })
+    store.observe(current)
+    await store.save()
+    publish.mockClear()
+
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      const switched = structuredClone(current)
+      switched.views[0]!.id = 'reopened'
+      switched.activeViewId = 'reopened'
+      store.observe(switched)
+      await store.save()
+      expect(stringify.mock.calls.some(([value]) => value?.conversations)).toBe(false)
+    } finally { stringify.mockRestore() }
+    expect(store.tabs()).toMatchObject([{ id: 'reopened', active: true }])
+    expect(publish).not.toHaveBeenCalled()
+
+    store.observe(layout('Working', { ...thread(), gitInfo: { branch: 'second' } }))
+    await store.save()
+    const restored = new WorkspaceHistory(file, vi.fn())
+    await restored.load()
+    expect(restored.conversations()).toMatchObject([
+      { thread: { id: 'closed' }, titles: ['Archived'] },
+      { thread: { id: 'chat', gitInfo: { branch: 'second' } }, titles: ['Working'] },
+    ])
+  })
 })
 
 function searchFixture(records: NamedConversation[] = []) {

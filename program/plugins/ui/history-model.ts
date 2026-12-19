@@ -53,25 +53,35 @@ function comparablePath(value: string): string {
   return /^[A-Za-z]:\//.test(normalized) ? normalized.toLocaleLowerCase() : normalized
 }
 
+// The registry supplies a new project array when folders change. Share its
+// normalized roots across lookups without retaining old registry snapshots.
+const projectRoots = new WeakMap<LocalProject[], Map<string, LocalProject>>()
+
 export function projectForWorkspace(
   projects: LocalProject[],
   workspace: string,
 ): LocalProject | undefined {
-  const candidate = comparablePath(workspace)
-  if (!candidate) return undefined
-  let best: { project: LocalProject; length: number } | undefined
-  for (const project of projects) {
-    for (const root of project.roots) {
-      const comparableRoot = comparablePath(root)
-      if (
-        !comparableRoot
-        || (candidate !== comparableRoot && !candidate.startsWith(`${comparableRoot}/`))
-        || (best && comparableRoot.length <= best.length)
-      ) continue
-      best = { project, length: comparableRoot.length }
+  if (!projects.length) return
+  let roots = projectRoots.get(projects)
+  if (!roots) {
+    roots = new Map()
+    for (const project of projects) {
+      for (const root of project.roots) {
+        const path = comparablePath(root)
+        if (path && !roots.has(path)) roots.set(path, project)
+      }
     }
+    projectRoots.set(projects, roots)
   }
-  return best?.project
+  // Try the deepest folder first, matching only complete path components.
+  let candidate = comparablePath(workspace)
+  while (candidate) {
+    const project = roots.get(candidate)
+    if (project) return project
+    const slash = candidate.lastIndexOf('/')
+    if (slash < 0) return
+    candidate = candidate.slice(0, slash)
+  }
 }
 
 export function groupThreadsByProject(
@@ -106,14 +116,6 @@ export function groupThreadsByProject(
   return groups
 }
 
-function clock(seconds: number | undefined): string {
-  if (!seconds) return ''
-  return new Date(seconds * 1_000).toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-  })
-}
-
 export function activitiesFromThread(view: ThreadView, events: readonly HarnessEvent[] = []): ActivityItem[] {
   // Older running hosts omit question metadata from history. The journal still
   // has the original item. Replayed IDs can differ from live call IDs, so also
@@ -137,7 +139,16 @@ export function activitiesFromThread(view: ThreadView, events: readonly HarnessE
     const activity = activityFrom(event.payload)
     if (activity) asyncMessages.set(activity.id, activity)
   }
+  // All traces in a message share its timestamp. Format it once and use a
+  // fresh local clock for each history load to pick up time zone changes.
+  let clock: Intl.DateTimeFormat | undefined
   return view.messages.flatMap((message) => {
+    let timestamp = ''
+    if (message.createdAt) {
+      clock ??= new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
+      const date = new Date(message.createdAt * 1_000)
+      timestamp = Number.isNaN(date.getTime()) ? date.toString() : clock.format(date)
+    }
     const candidates = message.role === 'agent' ? [...asyncMessages.values()].filter((item) => (
       item.turnId && message.id.startsWith(view.summary.id + ':' + item.turnId + ':')
       && item.content.trim() === message.text.trim()
@@ -160,7 +171,7 @@ export function activitiesFromThread(view: ThreadView, events: readonly HarnessE
         ...(invocation ? { command: invocation.command } : {}),
         content: invocation && !invocation.hasOutput && trace.text === invocation.command.trim() ? '' : trace.text,
         ...(trace.status ? { status: trace.status } : {}),
-        timestamp: clock(message.createdAt),
+        timestamp,
         ...(message.createdAt ? { createdAtMs: message.createdAt * 1_000 } : {}),
       }
     })
@@ -180,7 +191,7 @@ export function activitiesFromThread(view: ThreadView, events: readonly HarnessE
       ...(message.images ? { images: message.images } : {}),
       ...(message.attachments ? { attachments: message.attachments } : {}),
       ...(message.durationMs ? { durationMs: message.durationMs } : {}),
-      timestamp: clock(message.createdAt),
+      timestamp,
       ...(message.createdAt ? { createdAtMs: message.createdAt * 1_000 } : {}),
     }
     if (!message.fileChanges?.length) return [...tracesBefore, activity, ...tracesAfter]
@@ -191,7 +202,7 @@ export function activitiesFromThread(view: ThreadView, events: readonly HarnessE
       title: 'Files',
       content: '',
       status: 'completed',
-      timestamp: clock(message.createdAt),
+      timestamp,
       ...(message.createdAt ? { createdAtMs: message.createdAt * 1_000 } : {}),
       files: fileChanges({ changes: message.fileChanges }),
     }]

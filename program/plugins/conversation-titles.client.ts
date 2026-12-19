@@ -4,12 +4,23 @@ import type { WorkspaceTabNameSource } from './workspace-layout-api.js'
 import { workspaceViewThreads } from './workspace-tab-data.js'
 
 export function conversationTabNames(host: ClientHostService): WorkspaceTabNameSource {
-  const titles = (): ConversationTitleSnapshot => host.snapshot().snapshot?.extensions[CONVERSATION_TITLES_STATE] as unknown as ConversationTitleSnapshot ?? {}
+  const empty: ConversationTitleSnapshot = {}
+  const titles = (): ConversationTitleSnapshot => host.snapshot().snapshot?.extensions[CONVERSATION_TITLES_STATE] as unknown as ConversationTitleSnapshot ?? empty
   return {
     id: 'conversation-title',
     name: (id) => titles()[id]?.title,
     rename: async (id, title) => { await host.call(CONVERSATION_RENAME, { id, title }) },
-    subscribe: (listener) => host.subscribe(listener),
+    subscribe: (listener) => {
+      // Host updates preserve the snapshots of unchanged extensions. Waking
+      // the name source would otherwise recheck every tab on every update.
+      let previous = titles()
+      return host.subscribe(() => {
+        const next = titles()
+        if (next === previous) return
+        previous = next
+        listener()
+      })
+    },
     valid: (id, view) => workspaceViewThreads(view).some((thread) => thread.id === id),
     match: (view) => {
       const threads = workspaceViewThreads(view)

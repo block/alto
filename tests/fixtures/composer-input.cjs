@@ -39,6 +39,12 @@ async function check() {
       function ReviewAction({files,activityId}){reviewRenders++;return <button data-review-id={activityId}>{files.map(file=>file.path+': '+file.additions+' additions').join(', ')}</button>}
       function Background(){const current=useSyncExternalStore(session.subscribe,session.snapshot);return <article><ActivityTimeline items={current.activities} active session={session} reviewAction={ReviewAction}/></article>}
       window.editor=()=>document.querySelector('[data-cordis-composer-editor]');
+      window.measure=()=>document.querySelector('.composer-editor-measure');
+      window.paste=text=>{
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain',text);
+        editor().dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+      };
       window.mount=text=>{
         draft={message:text,images:[],attachments:[]};window.submitted=[];
         flushSync(()=>root.render(<main><Background/><section className="workspace-pane-composer"><ComposerSurface key={++version}
@@ -124,6 +130,33 @@ async function check() {
     console.log('Composer input measurements: ' + JSON.stringify(measurements))
     if (process.env.ALTO_COMPOSER_INPUT_METRICS) await fs.writeFile(process.env.ALTO_COMPOSER_INPUT_METRICS, JSON.stringify(measurements, null, 2))
 
+    await run(`mount('Paste: ');paste(${JSON.stringify(rich.replaceAll('\n', '\r\n'))});frames()`)
+    await retained('Paste: ' + rich, 'Multiline paste')
+    const prefix = await run('measure().textContent')
+    assert.ok(prefix.length < rich.length && await run('measure().scrollHeight > 180'), 'The mirror stops once complete lines already overflow')
+    await insert('尾')
+    await retained('Paste: ' + rich + '尾', 'Typing at the end of a long paste')
+    assert.equal(await run('measure().textContent'), prefix, 'Typing beyond the overflow boundary keeps the measured text stable')
+    await run('getSelection().selectAllChildren(editor())')
+    await insert('Small again')
+    await frames()
+    const small = await retained('Small again', 'Replacing the entire pasted draft')
+    assert.deepEqual([small.height, small.overflow], [31, false])
+
+    const lines = Array.from({ length: 15 }, (_, index) => 'A line that wraps in a narrow pane but fits in the wider editor ' + index).join('\n')
+    await run(`mount(${JSON.stringify(lines)});frames()`)
+    assert.equal(await run('result().overflow'), true)
+    await run("for(const element of [editor(),measure()])element.style.lineHeight='8px';frames()")
+    assert.equal(await run('measure().textContent'), lines, 'A smaller line height expands the measurement range')
+    const wideHeight = await run('measure().scrollHeight')
+    assert.deepEqual(await run('[result().height,result().overflow]'), [wideHeight, false])
+    win.setContentSize(360, 800)
+    await frames()
+    assert.deepEqual(await run('[result().height,result().overflow]'), [180, true])
+    win.setContentSize(1000, 800)
+    await frames()
+    assert.deepEqual(await run('[result().height,result().overflow]'), [wideHeight, false])
+
     await run("mount('A draft kept through background updates');window.reviewRenders=0")
     for (let index = 0; index < 20; index++) await run('publishUnrelated();publish()')
     assert.equal(await run('reviewRenders'), 0, 'Background events and new reply deltas do not recompute completed file reviews')
@@ -178,7 +211,9 @@ async function check() {
     await frames()
     const multiline = await retained('First line\nSecond line', 'Narrow multiline editing')
     assert.ok(multiline.height > 31 && multiline.height <= 180, 'Newlines resize the editor without changing its limits')
-    await run('teardown()')
+    // Let the offscreen compositor finish painting the resized window before
+    // destroying its backing images.
+    await run('teardown();frames()')
     console.log('Composer input browser checks passed')
   } finally {
     if (win.webContents.debugger.isAttached()) win.webContents.debugger.detach()

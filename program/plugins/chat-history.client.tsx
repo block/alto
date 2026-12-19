@@ -1,5 +1,5 @@
 import { ArrowRight, Bookmark, History, RefreshCw, Search, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { clientStyles, type BrowserPlugin, type ClientHostService } from '../../src/client/plugin-api.js'
 import { WORKSPACE_HISTORY_STATE, type NamedConversation } from './workspace-history-api.js'
@@ -13,7 +13,7 @@ import {
   type ClientChatBookmarksService,
 } from './chat-bookmarks-api.js'
 import type { ClientSessionService } from './session-api.js'
-import { OptionalThreadStatusService, threadWorkStatus, type ClientThreadStatusService } from './thread-status-api.js'
+import { OptionalThreadStatusService, threadWorkStatus, type ClientThreadStatusService, type ThreadWorkStatus } from './thread-status-api.js'
 import type { ClientWorkspaceLayoutService, WorkspacePaneKindProps } from './workspace-layout-api.js'
 import { uiStyles } from './ui/appearance.js'
 import { threadHistoryTitle } from './ui/history.js'
@@ -59,12 +59,80 @@ export function openHistoryChat(layout: ClientWorkspaceLayoutService, thread: Th
   })
 }
 
+interface HistoryMenu {
+  thread: ThreadSummary
+  trigger: HTMLButtonElement
+  x: number
+  y: number
+}
+
+const HistoryRow = memo(function HistoryRow({
+  thread, tabTitles, snippet, workspace, provider, workStatus, bookmarked, bookmarksAvailable, timeFormat, open, setMenu,
+}: {
+  thread: ThreadSummary
+  tabTitles: readonly string[] | undefined
+  snippet: string | undefined
+  workspace: string
+  provider: string | undefined
+  workStatus: ThreadWorkStatus | undefined
+  bookmarked: boolean
+  bookmarksAvailable: boolean
+  timeFormat: Intl.DateTimeFormat
+  open: (thread: ThreadSummary) => void
+  setMenu: (menu: HistoryMenu) => void
+}): ReactNode {
+  const title = threadHistoryTitle(thread)
+  const aliases = tabTitles?.filter(alias => alias !== title).join(' · ')
+  const timestamp = threadRecencyAt(thread)
+  const date = new Date(timestamp * 1000)
+  const validDate = timestamp > 0 && Number.isFinite(date.getTime())
+  const canToggleRead = workStatus !== 'running' && workStatus !== 'blocked'
+  return <li>
+    <button
+      type="button"
+      className={clientStyles.button + ' chat-history-row'}
+      onClick={() => open(thread)}
+      onContextMenu={(event) => {
+        if (!bookmarksAvailable && !canToggleRead) return
+        event.preventDefault()
+        setMenu({ thread, trigger: event.currentTarget, x: event.clientX, y: event.clientY })
+      }}
+      onKeyDown={(event) => {
+        if (!bookmarksAvailable && !canToggleRead) return
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+        event.preventDefault()
+        event.stopPropagation()
+        const rect = event.currentTarget.getBoundingClientRect()
+        setMenu({ thread, trigger: event.currentTarget, x: rect.left, y: rect.bottom })
+      }}
+      title={title}
+      aria-label={'Open chat: ' + title}
+    >
+      <span className="chat-history-row-content">
+        <span className="chat-history-row-title">{title}</span>
+        {aliases && <span className="chat-history-row-tab" title={aliases}>Tab: {aliases}</span>}
+        {snippet && <span className="chat-history-row-snippet">{snippet}</span>}
+        <span className="chat-history-row-detail" title={[workspace, provider, thread.gitInfo?.branch].filter(Boolean).join(' · ')}>
+          <span>{workspace}</span>{provider && <><span aria-hidden="true">·</span><span>{provider}</span></>}{thread.gitInfo?.branch && <><span aria-hidden="true">·</span><span>{thread.gitInfo.branch}</span></>}
+        </span>
+      </span>
+      <span className="chat-history-row-end">
+        {bookmarked && <Bookmark size={14} className="chat-history-row-bookmark" aria-label="Bookmarked" />}
+        <ThreadStatusIndicator status={workStatus} />
+        {validDate && <time dateTime={date.toISOString()} title={date.toLocaleString()}>{timeFormat.format(date)}</time>}
+      </span>
+    </button>
+  </li>
+})
+
 export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & { services: HistoryServices }): ReactNode {
   const { store, session, layout, status, bookmarks } = services
   const state = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot)
   const projects = useStoreSelector(session, (snapshot) => snapshot.projects)
   const providers = useStoreSelector(session, (snapshot) => snapshot.providers)
-  const statuses = useSyncExternalStore(status.subscribe, status.snapshot, status.snapshot)
+  // The hidden pane stays mounted. Read the latest badges on return without
+  // waking the entire list for each background turn.
+  const statuses = useSyncExternalStore(visible ? status.subscribe : noSubscription, status.snapshot, status.snapshot)
   const bookmarkState = useSyncExternalStore(
     bookmarks?.subscribe ?? noSubscription,
     bookmarks?.snapshot ?? emptyBookmarksSnapshot,
@@ -72,26 +140,11 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
   )
   const bookmarksAvailable = bookmarks !== undefined && (bookmarks.available ? bookmarks.available() : true)
   const bookmarkedIds = bookmarkedThreadIds(bookmarkState)
-  const layoutRevision = useSyncExternalStore(layout.subscribe, layout.snapshot, layout.snapshot)
-  const named = useSyncExternalStore(services.host?.subscribe ?? noSubscription,
-    () => services.host?.snapshot().snapshot?.extensions[WORKSPACE_HISTORY_STATE] as unknown as NamedConversation[] | undefined ?? emptyNamedConversations)
-  const tabTitles = useMemo(() => {
-    const titles = new Map(named.map((record) => [record.thread.id, record.titles]))
-    for (const bookmark of bookmarkState.bookmarks) {
-      if (bookmark.tabTitle) {
-        titles.set(bookmark.thread.id, [...new Set([...(titles.get(bookmark.thread.id) ?? []), bookmark.tabTitle])])
-      }
-    }
-    for (const tab of layout.tabs()) {
-      for (const id of tab.threadIds) titles.set(id, [...new Set([...(titles.get(id) ?? []), tab.title])])
-    }
-    return titles
-  }, [layout, layoutRevision, named, bookmarkState])
   const [openError, setOpenError] = useState('')
   const [filter, setFilter] = useState<'all' | 'bookmarked'>('all')
   const [query, setQuery] = useState('')
   const [messageSearch, setMessageSearch] = useState<MessageSearch | null>(null)
-  const [menu, setMenu] = useState<{ thread: ThreadSummary; trigger: HTMLButtonElement; x: number; y: number }>()
+  const [menu, setMenu] = useState<HistoryMenu>()
   const menuRef = useRef<HTMLDivElement>(null)
   const searchRequest = useRef(0)
   const search = useRef<HTMLInputElement>(null)
@@ -99,29 +152,56 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
   const more = useRef<HTMLDivElement>(null)
   const activeFilter = bookmarksAvailable ? filter : 'all'
   const searching = Boolean(query.trim())
+  // Ordinary browsing needs only the history pages. Tab names and open chats
+  // are additional sources for search and the Bookmarked filter.
+  const tabSource = searching || activeFilter === 'bookmarked' ? layout : undefined
+  const layoutRevision = useSyncExternalStore(visible && tabSource ? tabSource.subscribe : noSubscription, () => tabSource?.snapshot())
+  const host = tabSource ? services.host : undefined
+  const named = useSyncExternalStore(visible && host ? host.subscribe : noSubscription,
+    () => host?.snapshot().snapshot?.extensions[WORKSPACE_HISTORY_STATE] as unknown as NamedConversation[] | undefined ?? emptyNamedConversations)
+  const tabTitles = useMemo(() => {
+    const titles = new Map(named.map((record) => [record.thread.id, record.titles]))
+    for (const bookmark of bookmarkState.bookmarks) {
+      if (bookmark.tabTitle) {
+        titles.set(bookmark.thread.id, [...new Set([...(titles.get(bookmark.thread.id) ?? []), bookmark.tabTitle])])
+      }
+    }
+    for (const tab of tabSource?.tabs() ?? []) {
+      for (const id of tab.threadIds) titles.set(id, [...new Set([...(titles.get(id) ?? []), tab.title])])
+    }
+    return titles
+  }, [tabSource, layoutRevision, named, bookmarkState])
   const filteredThreads = useMemo(() => {
+    if (!tabSource) return state.threads
     const terms = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean)
-    const bookmarkedThreads = bookmarkState.bookmarks.map((entry) => entry.thread)
-    const base = activeFilter === 'bookmarked'
-      ? mergeChatHistory(state.threads, [...bookmarkedThreads, ...named.map((record) => record.thread), ...layout.tabs().flatMap((tab) => tab.threads ?? [])])
-          .filter((thread) => bookmarkedIds.has(thread.id))
-      : terms.length
-        ? mergeChatHistory(state.threads, [...bookmarkedThreads, ...named.map((record) => record.thread), ...layout.tabs().flatMap((tab) => tab.threads ?? [])])
-        : state.threads
+    // Thread summaries can change without a new tab name or layout revision.
+    const threads = mergeChatHistory(state.threads, [
+      ...bookmarkState.bookmarks.map((entry) => entry.thread),
+      ...named.map((record) => record.thread),
+      ...tabSource.tabs().flatMap((tab) => tab.threads ?? []),
+    ])
+    const base = activeFilter === 'bookmarked' ? threads.filter((thread) => bookmarkedIds.has(thread.id)) : threads
     if (!terms.length) return base
     return base.filter((thread) => {
       const text = [thread.title, thread.preview, ...(tabTitles.get(thread.id) ?? []), historyWorkspace(thread, projects), thread.cwd, thread.gitInfo?.branch]
         .filter(Boolean).join(' ').toLocaleLowerCase()
       return terms.every((term) => text.includes(term))
     })
-  }, [state.threads, bookmarkState, activeFilter, bookmarkedIds, projects, query, layout, tabTitles, named])
+  }, [state.threads, bookmarkState, activeFilter, bookmarkedIds, projects, query, tabSource, tabTitles, named])
   const scopedMessageMatches = useMemo(() => (
     activeFilter === 'bookmarked'
       ? (messageSearch?.threads ?? []).filter((thread) => bookmarkedIds.has(thread.id))
       : (messageSearch?.threads ?? [])
   ), [activeFilter, bookmarkedIds, messageSearch])
   const matches = useMemo(() => mergeChatHistory(filteredThreads, scopedMessageMatches), [filteredThreads, scopedMessageMatches])
-  const groups = useMemo(() => groupChatHistory(matches), [matches, visible])
+  // Refresh local date boundaries and formatting when a pane comes back
+  // after midnight, a language change or a change of time zone.
+  const today = new Date().toDateString()
+  const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions()
+  const timeFormat = useMemo(() => new Intl.DateTimeFormat(locale, {
+    timeZone, hour: 'numeric', minute: '2-digit',
+  }), [locale, timeZone])
+  const groups = useMemo(() => groupChatHistory(matches), [matches, today, timeFormat])
 
   useEffect(() => () => { searchRequest.current++ }, [])
 
@@ -206,10 +286,10 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
     return () => observer.disconnect()
   }, [store, visible, state.loaded, state.loading, state.error, state.nextCursor])
 
-  const open = (thread: ThreadSummary): void => {
+  const open = useCallback((thread: ThreadSummary): void => {
     try { openHistoryChat(layout, thread); status.acknowledge(thread.id); setOpenError('') }
     catch (failure) { setOpenError(errorMessage(failure)) }
-  }
+  }, [layout, status])
   return <section className={clientStyles.pane + ' chat-history'} aria-label="Chat history">
     <header className={clientStyles.paneHeader + ' ' + clientStyles.paneToolbar + ' chat-history-toolbar'}>
       <h1 className={clientStyles.toolbarTitle}>History</h1>
@@ -284,54 +364,20 @@ export function ChatHistoryPane({ visible, services }: WorkspacePaneKindProps & 
         {groups.map((group) => <section className="chat-history-day" key={group.key} aria-label={group.label}>
           <h2>{group.label}</h2>
           <ul>
-            {group.threads.map((thread) => {
-              const title = threadHistoryTitle(thread)
-              const aliases = searching ? tabTitles.get(thread.id)?.filter(alias => alias !== title).join(' · ') : undefined
-              const timestamp = threadRecencyAt(thread)
-              const date = new Date(timestamp * 1000)
-              const validDate = timestamp > 0 && Number.isFinite(date.getTime())
-              const workspace = historyWorkspace(thread, projects)
-              const provider = providers?.find((provider) => provider.id === thread.providerId)?.label ?? thread.providerId
-              const workStatus = threadWorkStatus(statuses, thread.id) ?? (thread.status?.type === 'active' ? 'running' : undefined)
-              const bookmarked = bookmarkedIds.has(thread.id)
-              const canToggleRead = workStatus !== 'running' && workStatus !== 'blocked'
-              return <li key={thread.id}>
-                <button
-                  type="button"
-                  className={clientStyles.button + ' chat-history-row'}
-                  onClick={() => open(thread)}
-                  onContextMenu={(event) => {
-                    if (!bookmarksAvailable && !canToggleRead) return
-                    event.preventDefault()
-                    setMenu({ thread, trigger: event.currentTarget, x: event.clientX, y: event.clientY })
-                  }}
-                  onKeyDown={(event) => {
-                    if (!bookmarksAvailable && !canToggleRead) return
-                    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
-                    event.preventDefault()
-                    event.stopPropagation()
-                    const rect = event.currentTarget.getBoundingClientRect()
-                    setMenu({ thread, trigger: event.currentTarget, x: rect.left, y: rect.bottom })
-                  }}
-                  title={title}
-                  aria-label={'Open chat: ' + title}
-                >
-                  <span className="chat-history-row-content">
-                    <span className="chat-history-row-title">{title}</span>
-                    {aliases && <span className="chat-history-row-tab" title={aliases}>Tab: {aliases}</span>}
-                    {messageSearch?.snippets[thread.id] && <span className="chat-history-row-snippet">{messageSearch.snippets[thread.id]}</span>}
-                    <span className="chat-history-row-detail" title={[workspace, provider, thread.gitInfo?.branch].filter(Boolean).join(' · ')}>
-                      <span>{workspace}</span>{provider && <><span aria-hidden="true">·</span><span>{provider}</span></>}{thread.gitInfo?.branch && <><span aria-hidden="true">·</span><span>{thread.gitInfo.branch}</span></>}
-                    </span>
-                  </span>
-                  <span className="chat-history-row-end">
-                    {bookmarked && <Bookmark size={14} className="chat-history-row-bookmark" aria-label="Bookmarked" />}
-                    <ThreadStatusIndicator status={workStatus} />
-                    {validDate && <time dateTime={date.toISOString()} title={date.toLocaleString()}>{date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>}
-                  </span>
-                </button>
-              </li>
-            })}
+            {group.threads.map((thread) => <HistoryRow
+              key={thread.id}
+              thread={thread}
+              tabTitles={searching ? tabTitles.get(thread.id) : undefined}
+              snippet={messageSearch?.snippets[thread.id]}
+              workspace={historyWorkspace(thread, projects)}
+              provider={providers?.find((provider) => provider.id === thread.providerId)?.label ?? thread.providerId}
+              workStatus={threadWorkStatus(statuses, thread.id) ?? (thread.status?.type === 'active' ? 'running' : undefined)}
+              bookmarked={bookmarkedIds.has(thread.id)}
+              bookmarksAvailable={bookmarksAvailable}
+              timeFormat={timeFormat}
+              open={open}
+              setMenu={setMenu}
+            />)}
           </ul>
         </section>)}
         <div ref={more} className="chat-history-more" aria-live="polite">

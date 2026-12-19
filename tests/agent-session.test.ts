@@ -1532,6 +1532,30 @@ it('retains unaffected ACP projections while another chat streams and refreshes 
   } finally { f.session.dispose() }
 })
 
+it('reuses unchanged projected summaries until the project registry changes', () => {
+  const f = fixture()
+  try {
+    const native = f.native.snapshot()
+    native.projects = [{ id: 'project', name: 'Project', primaryRoot: '/tmp/project', roots: ['/tmp/project'] }]
+    const catalog = f.extensions['agent-chats'] as unknown as AgentChatCatalog
+    const second = { ...chat.summary, id: 'other', updatedAt: 2 }
+    f.extensions['agent-chats'] = { ...catalog, threads: [second, chat.summary] } as unknown as JsonValue
+    f.update()
+    const original = f.session.snapshot().threads
+    expect(original[1]).toMatchObject({ id, projectId: 'project' })
+
+    const renamed = { ...second, title: 'Renamed', updatedAt: 3 }
+    f.extensions['agent-chats'] = { ...catalog, threads: [renamed, chat.summary] } as unknown as JsonValue
+    f.update()
+    expect(f.session.snapshot().threads[0]).toMatchObject({ title: 'Renamed', projectId: 'project' })
+    expect(f.session.snapshot().threads[1]).toBe(original[1])
+    native.projects = []
+    f.update()
+    expect(f.session.snapshot().threads[1]?.projectId).toBeUndefined()
+    expect(chat.summary.projectId).toBeUndefined()
+  } finally { f.session.dispose() }
+})
+
 it('publishes a host change once when native and host subscriptions deliver the same inputs', () => {
   const f = fixture()
   const nativeListeners = new Set<() => void>(), hostListeners = new Set<() => void>()

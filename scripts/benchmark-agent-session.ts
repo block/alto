@@ -3,7 +3,7 @@
  * From the repository root:
  *   node --import tsx scripts/benchmark-agent-session.ts
  *   node --import tsx scripts/benchmark-agent-session.ts --ref <baseline-commit>
- * --ref changes only AgentSessionService; shared helpers use the checkout.
+ * --ref loads the session service and event reducer from Git. Their dependencies use the checkout.
  */
 import { performance } from 'node:perf_hooks'
 import { createRequire } from 'node:module'
@@ -14,8 +14,10 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { AgentSessionService } from '../program/plugins/agent-session.client.js'
 import { applyAgentChatEvent } from '../program/plugins/agent-chat-events.js'
+import type { AgentEvent } from '../src/server/services/agent-registry.js'
 
 let SessionClass = AgentSessionService
+let applyEvent = applyAgentChatEvent
 const chatId = (index: number) => `acp-11111111-1111-4111-8111-${(index + 1).toString(16).padStart(12, '0')}`
 const summary = (index: number) => ({ id: chatId(index), providerId: 'claude', providerSessionId: `session-${index}`, cwd: `/work/project-${index % 12}`, title: `Conversation ${index}`, preview: 'Saved conversation', createdAt: index, updatedAt: index })
 const makeChat = (index: number) => ({ summary: summary(index), permissionMode: 'ask', turn: 'running', turnId: 'turn', configOptions: [], configurationRevision: 1,
@@ -75,12 +77,21 @@ async function sessions(catalogEvery: number) {
   return result
 }
 
-function transcript() {
+function transcript(kind: 'text' | 'tool') {
   const chat: any = { ...makeChat(0), activities: Array.from({ length: 2000 }, (_, index) => ({ id: `old-${index}`, kind: 'agent', title: 'Assistant', content: `Past answer ${index}`, status: 'completed', timestamp: '' })) }
-  const event: any = { type: 'message.delta', providerId: 'claude', sessionId: 'session-0', turnId: 'turn', occurredAt: '2026-10-29T20:00:00Z', role: 'agent', content: { type: 'text', text: 'word ' } }
+  const first = Date.parse('2026-10-29T20:00:30Z')
+  let output = ''
+  const events = Array.from({ length: 1500 }, (_, index): AgentEvent => {
+    const base = { providerId: 'claude', sessionId: 'session-0', turnId: 'turn', occurredAt: new Date(first + index * 32).toISOString() }
+    if (kind === 'text') return { ...base, type: 'message.delta', role: 'agent', content: { type: 'text', text: 'word ' } }
+    output += 'line\n'
+    return { ...base, type: index ? 'tool.updated' : 'tool.started', toolCallId: 'cmd', title: 'Run command', kind: 'execute', content: output }
+  })
   const start = performance.now()
-  for (let index = 0; index < 1500; index++) applyAgentChatEvent(chat, event)
-  return { scenario: '2000 saved activities, 1500 ACP text deltas', elapsedMs: performance.now() - start, finalLength: chat.activities.at(-1).content.length }
+  for (const event of events) applyEvent(chat, event)
+  const elapsedMs = performance.now() - start
+  const scenario = kind === 'text' ? '1500 ACP text deltas' : '1500 ACP command updates'
+  return { scenario: '2000 saved activities, ' + scenario, elapsedMs, finalLength: chat.activities.at(-1).content.length }
 }
 
 async function main() {
@@ -90,17 +101,21 @@ async function main() {
   let temporary: string | undefined
   try {
     if (reference) {
-      const contents = execFileSync('git', ['show', reference + ':program/plugins/agent-session.client.ts'], { encoding: 'utf8' })
-      const bundle = await build({ stdin: { contents, sourcefile: 'agent-session.client.ts',
-        resolveDir: fileURLToPath(new URL('../program/plugins/', import.meta.url)), loader: 'ts' },
-        bundle: true, platform: 'node', format: 'cjs', write: false })
       temporary = mkdtempSync(tmpdir() + '/alto-acp-benchmark-')
-      const filename = temporary + '/agent-session.cjs'
-      writeFileSync(filename, bundle.outputFiles[0]!.text)
-      SessionClass = createRequire(import.meta.url)(filename).AgentSessionService
+      const load = async (sourcefile: string) => {
+        const contents = execFileSync('git', ['show', reference + ':program/plugins/' + sourcefile], { encoding: 'utf8' })
+        const bundle = await build({ stdin: { contents, sourcefile,
+          resolveDir: fileURLToPath(new URL('../program/plugins/', import.meta.url)), loader: 'ts' },
+          bundle: true, platform: 'node', format: 'cjs', write: false })
+        const filename = temporary + '/' + sourcefile + '.cjs'
+        writeFileSync(filename, bundle.outputFiles[0]!.text)
+        return createRequire(import.meta.url)(filename)
+      }
+      SessionClass = (await load('agent-session.client.ts')).AgentSessionService
+      applyEvent = (await load('agent-chat-events.ts')).applyAgentChatEvent
     }
     const result = { node: process.version, implementation: reference ?? 'working tree',
-      steady: await sessions(0), mixed: await sessions(31), transcript: transcript() }
+      steady: await sessions(0), mixed: await sessions(31), transcript: transcript('text'), toolUpdates: transcript('tool') }
     const output = JSON.stringify(result, null, 2)
     if (process.env.ALTO_ACP_PERF_OUTPUT) writeFileSync(process.env.ALTO_ACP_PERF_OUTPUT, output + '\n')
     console.log(output)

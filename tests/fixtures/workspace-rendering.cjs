@@ -14,6 +14,7 @@ async function check() {
       import groupsPlugin from './program/plugins/workspace-tab-groups.client';
       import verticalPlugin from './program/plugins/vertical-tabs.client';
       import statusPlugin from './program/plugins/workspace-thread-status.client';
+      import titlesPlugin from './program/plugins/conversation-titles.client';
       import {parseWorkspaceLayout} from './program/plugins/workspace-layout-state';
       const thread=id=>({id,title:id,preview:'',cwd:'/repo',createdAt:1,updatedAt:1});
       let saved={version:2,activeViewId:'tab-99',groups:Array.from({length:10},(_,index)=>({id:'group-'+index,name:'Group '+index,color:'purple',collapsed:true})),
@@ -22,7 +23,14 @@ async function check() {
       localStorage.setItem('codex-cordis.workspace-layout',JSON.stringify(saved));
       localStorage.setItem('codex-cordis.vertical-tabs',JSON.stringify({orientation:'vertical',width:232,collapsed:false}));
       const state={connected:true,session:{workspace:'/repo',permissionMode:'full'},projects:[],threads:[],skills:[],turn:{tag:'idle'},activities:[],history:{tag:'ready',entries:[]},harness:{codex:{status:'ready',models:[]},ui:{surfaces:[],contributions:[],regions:[]}}};
-      const host={subscribe:()=>()=>{},snapshot:()=>({connectionEpoch:1}),call:async(method,payload)=>{
+      const hostListeners=new Set();
+      let extensions={};
+      const publishExtension=(key,value)=>flushSync(()=>{
+        extensions={...extensions,[key]:value};
+        for(const listener of hostListeners)listener();
+      });
+      const host={subscribe:listener=>{hostListeners.add(listener);return()=>hostListeners.delete(listener)},
+        snapshot:()=>({connectionEpoch:1,snapshot:{extensions}}),call:async(method,payload)=>{
         if(method.endsWith('.read'))return structuredClone(saved);
         if(method.endsWith('.write')){saved=parseWorkspaceLayout(payload);metrics.layoutWrites++;return null;}
       }};
@@ -39,14 +47,15 @@ async function check() {
         clientSessionRouter:{setActive:()=>{},clearActive:()=>{}},clientSessionFactory:{create:()=>{throw new Error('Unexpected chat creation')}}};
       const cleanups=[];const owner=()=>({...ctx,clientWorkspaceLayout:registry,effect:fn=>{const cleanup=fn();cleanups.push(cleanup);return cleanup}});
       layoutPlugin(owner());
-      let metrics;window.reset=()=>{metrics={paneRenders:0,tabCommits:0,groupCommits:0,renderMs:0,layoutWrites:0}};window.reset();
+      let metrics;window.reset=()=>{metrics={paneRenders:0,tabCommits:0,groupCommits:0,renderMs:0,layoutWrites:0,layoutUpdates:0}};window.reset();
       const register=registry.registerTabAddon.bind(registry);
       registry.registerTabAddon=(owner,addon)=>{
         const Tab=addon.renderer,Group=addon.groupRenderer;
         return register(owner,{...addon,renderer:props=><Profiler id={'tab:'+props.workspaceId} onRender={(_id,_phase,duration)=>{metrics.tabCommits++;metrics.renderMs+=duration}}><Tab {...props}/></Profiler>,
           ...(Group?{groupRenderer:props=><Profiler id={'group:'+props.groupId} onRender={(_id,_phase,duration)=>{metrics.groupCommits++;metrics.renderMs+=duration}}><Group {...props}/></Profiler>}:{})});
       };
-      groupsPlugin(owner());verticalPlugin(owner());statusPlugin(owner());
+      groupsPlugin(owner());verticalPlugin(owner());statusPlugin(owner());titlesPlugin(owner());
+      cleanups.push(registry.subscribe(()=>metrics.layoutUpdates++));
       window.mounts=0;window.disposals=0;
       const Pane=({pane})=>{metrics.paneRenders++;useEffect(()=>{window.mounts++;return()=>window.disposals++},[]);return <main><p>{pane.id}</p><textarea id={'draft-'+pane.id} defaultValue={'Draft for '+pane.id}/></main>};
       registry.registerPaneKind(owner(),{id:'test',label:'Test chat',renderer:Pane});
@@ -66,7 +75,8 @@ async function check() {
       window.probe=(kind,iterations)=>{
         window.reset();const started=performance.now();
         for(let index=0;index<iterations;index++){
-          if(kind==='unrelated-status')publish(['not-open-'+index],[]);
+          if(kind==='unrelated-extension')publishExtension('background',{revision:index});
+          else if(kind==='unrelated-status')publish(['not-open-'+index],[]);
           else if(kind==='related-status')publish(index%2?[]:['thread-0'],['thread-1']);
           else if(kind==='group')flushSync(()=>document.querySelector('[data-workspace-group=group-0]').click());
           else if(kind==='select')flushSync(()=>registry.selectTab(99-index%2));
@@ -74,6 +84,7 @@ async function check() {
         return {...metrics,elapsedMs:performance.now()-started};
       };
       window.inspect=()=>({mounts:window.mounts,disposals:window.disposals,listeners:listeners.size,
+        activeTabs:registry.tabs().filter(tab=>tab.active).map(tab=>[tab.id,tab.threadIds,tab.paneKinds]),
         draft:originalDraft===document.getElementById('draft-pane-99')&&originalDraft.value==='Keep this message',focused:document.activeElement===originalDraft,
         visible:[...document.querySelectorAll('.workspace-view:not([hidden]) textarea')].map(element=>element.id),
         groupCounts:[...document.querySelector('[data-workspace-group=group-0]').querySelectorAll('.workspace-tab-group-status-count')].map(element=>element.textContent)});
@@ -94,7 +105,7 @@ async function check() {
     await run(bundle.outputFiles[0].text)
     await settle()
     const observations = {}
-    for (const kind of ['unrelated-status', 'related-status', 'group', 'select']) {
+    for (const kind of ['unrelated-extension', 'unrelated-status', 'related-status', 'group', 'select']) {
       observations[kind] = await run(`probe('${kind}',30)`)
       await settle()
       if (kind !== 'select') assert.equal((await run('inspect()')).focused, true, 'Background updates retain focus in the visible draft')
@@ -104,13 +115,21 @@ async function check() {
     assert.equal(state.disposals, 0)
     assert.equal(state.draft, true)
     assert.deepEqual(state.visible, ['draft-pane-98'])
+    assert.deepEqual(state.activeTabs, [['tab-98', ['thread-98'], ['test']]])
     assert.deepEqual(state.groupCounts, ['1'])
     if (!process.env.ALTO_WORKSPACE_BASELINE) {
+      assert.equal(observations['unrelated-extension'].layoutUpdates, 0, 'Unrelated extension snapshots do not invalidate tab names')
+      assert.equal(observations['unrelated-extension'].tabCommits, 0)
+      assert.equal(observations['unrelated-extension'].groupCommits, 0)
       assert.equal(observations['unrelated-status'].tabCommits, 0, 'Unrelated chat statuses do not rerender mounted tab badges')
       assert.equal(observations['unrelated-status'].groupCommits, 0, 'Unrelated chat statuses do not rerender collapsed group summaries')
       assert.ok(observations['related-status'].tabCommits <= 31, 'Only the tabs whose status changes render')
       assert.equal(observations.group.paneRenders, 0, 'Collapsing groups does not rerender unrelated mounted panes')
+      assert.equal(observations.group.tabCommits, 0, 'Group visibility does not change member badges')
+      assert.equal(observations.group.groupCommits, 15, 'Only the newly collapsed group mounts its summary')
       assert.ok(observations.select.paneRenders <= 60, 'Switching tabs updates only the two views whose visibility changes')
+      assert.equal(observations.select.tabCommits, 58, 'Only the old and new active tabs update on 29 selection changes')
+      assert.equal(observations.select.groupCommits, 0, 'Switching tabs does not disturb other collapsed groups')
     }
     console.log('Workspace rendering observations ' + JSON.stringify(observations))
     // Drag both axes, including a nested split in a narrow window. Use real
@@ -122,6 +141,8 @@ async function check() {
       if (!horizontal) window.setContentSize(580, 720)
       await run(`split('${direction}')`)
       await settle()
+      const activeTab = (await run('inspect()')).activeTabs
+      assert.deepEqual(activeTab, [['tab-98', ['thread-98'], horizontal ? ['test', 'test'] : ['test', 'test', 'test']]])
       const start = await run('reset();dividerState()')
       const mouse = (type, delta, point = start, clickCount = 1) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount,

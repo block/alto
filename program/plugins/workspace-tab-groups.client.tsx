@@ -1,8 +1,9 @@
 import { ChevronRight, Check, Plus, X } from 'lucide-react'
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { clientStyles, type BrowserPlugin, type ClientUiService } from '../../src/client/plugin-api.js'
-import { workspacePane, workspacePaneIds, type WorkspaceLayoutState } from './workspace-layout-state.js'
+import type { WorkspaceLayoutState } from './workspace-layout-state.js'
+import { workspaceViewThreadIds } from './workspace-tab-data.js'
 import type { WorkspaceTabAddon, WorkspaceTabStripProps } from './workspace-layout-api.js'
 import { assignTabToGroup, createTabGroup, dropWorkspaceTabs, tabGroupShortcutTargets, TAB_GROUP_COLORS, ungroupTabs, updateTabGroup, type WorkspaceTabDestination, type WorkspaceTabDrag } from './workspace-tab-groups.js'
 import styles from './workspace-tab-groups.css'
@@ -76,6 +77,15 @@ function dropPreview(layout: WorkspaceLayoutState, source: WorkspaceTabDrag, str
     ...(insideGroup ? { groupId: insideGroup } : {}),
   }
 }
+
+const GroupBadge = memo(function GroupBadge({ groupId, members, renderer: Renderer }: {
+  groupId: string
+  members: WorkspaceLayoutState['views']
+  renderer: NonNullable<WorkspaceTabAddon['groupRenderer']>
+}): ReactNode {
+  const threadIds = [...new Set(members.flatMap(workspaceViewThreadIds))]
+  return <Renderer groupId={groupId} threadIds={threadIds} />
+})
 
 export function WorkspaceTabGroups({ orientation = 'horizontal', layout, change, rootRef, ui, beginDrag, renderTab, children, tabActions = [], tabAddons = [] }: WorkspaceTabStripProps & { ui: ClientUiService; tabAddons?: readonly WorkspaceTabAddon[] }): ReactNode {
   const statusId = useId()
@@ -217,13 +227,16 @@ export function WorkspaceTabGroups({ orientation = 'horizontal', layout, change,
     }
   }
   const groupsById = new Map((layout.groups ?? []).map((group) => [group.id, group]))
-  const membersByGroup = new Map<string, WorkspaceLayoutState['views']>()
-  for (const candidate of layout.views) {
-    if (!candidate.groupId) continue
-    const list = membersByGroup.get(candidate.groupId)
-    if (list) list.push(candidate)
-    else membersByGroup.set(candidate.groupId, [candidate])
-  }
+  const membersByGroup = useMemo(() => {
+    const members = new Map<string, WorkspaceLayoutState['views']>()
+    for (const candidate of layout.views) {
+      if (!candidate.groupId) continue
+      const list = members.get(candidate.groupId)
+      if (list) list.push(candidate)
+      else members.set(candidate.groupId, [candidate])
+    }
+    return members
+  }, [layout.views])
   const seen = new Set<string>()
   return <div className="workspace-tabs workspace-tabs-with-groups" role="tablist" aria-label="Workspaces" aria-orientation={orientation}
     onDragStartCapture={(event) => {
@@ -260,12 +273,6 @@ export function WorkspaceTabGroups({ orientation = 'horizontal', layout, change,
       if (group) seen.add(group.id)
       const members = group ? membersByGroup.get(group.id) ?? [] : []
       const active = first ? members.some((member) => member.id === layout.activeViewId) : false
-      const threadIds = first && group?.collapsed ? [...new Set(members.flatMap((member) =>
-        workspacePaneIds(member.root).flatMap((paneId) => {
-          const threadId = workspacePane(member.root, paneId)?.thread?.id
-          return threadId ? [threadId] : []
-        }),
-      ))] : []
       const descriptionId = group ? `${statusId}-${encodeURIComponent(group.id)}` : undefined
       const shortcutIndex = group
         ? shortcutIndexByGroup.get(group.id) ?? -1
@@ -292,10 +299,9 @@ export function WorkspaceTabGroups({ orientation = 'horizontal', layout, change,
         >
           <span>{group.name}</span>
           <span className="workspace-tab-group-status" id={descriptionId}>
-            {group.collapsed && tabAddons.map((addon) => {
-              const Addon = addon.groupRenderer
-              return Addon ? <Addon key={addon.id} groupId={group.id} threadIds={threadIds} /> : null
-            })}
+            {group.collapsed && tabAddons.map((addon) => addon.groupRenderer
+              ? <GroupBadge key={addon.id} groupId={group.id} members={members} renderer={addon.groupRenderer} />
+              : null)}
           </span>
           <span className="workspace-tab-group-count" aria-hidden="true">{members.length}</span>
           <span className="workspace-tab-group-toggle" aria-hidden="true">

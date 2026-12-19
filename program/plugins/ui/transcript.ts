@@ -33,14 +33,35 @@ export interface ActivityItem {
   contentUpdate?: 'append' | 'replace'
 }
 
-const transcriptIndices = new WeakMap<readonly ActivityItem[], ReadonlyMap<string, number>>()
+interface TranscriptIndex {
+  length: number
+  positions: Map<string, number>
+}
 
-function transcriptIndex(items: readonly ActivityItem[]): ReadonlyMap<string, number> {
+const transcriptIndices = new WeakMap<readonly ActivityItem[], TranscriptIndex>()
+
+function transcriptIndex(items: readonly ActivityItem[]): TranscriptIndex {
   const cached = transcriptIndices.get(items)
-  if (cached) return cached
-  const index = new Map(items.map((item, itemIndex) => [item.id, itemIndex]))
+  // Providers can push prompts directly. Compare row counts, since old
+  // transcripts can have an image and its caption under the same ID.
+  if (cached?.length === items.length) return cached
+  const index = { length: items.length, positions: new Map<string, number>() }
+  items.forEach((item, position) => index.positions.set(item.id, position))
   transcriptIndices.set(items, index)
   return index
+}
+
+export function findTranscriptActivity(items: readonly ActivityItem[], id: string): ActivityItem | undefined {
+  const position = transcriptIndex(items).positions.get(id)
+  return position === undefined ? undefined : items[position]
+}
+
+// Transfer exclusive ownership to the next snapshot. A fork from an older
+// array will rebuild its own index, even after several row replacements.
+function transferTranscriptIndex(items: ActivityItem[], next: ActivityItem[], index: TranscriptIndex): void {
+  transcriptIndices.delete(items)
+  index.length = next.length
+  transcriptIndices.set(next, index)
 }
 
 export interface ActivityScope {
@@ -96,8 +117,29 @@ function interrupted(status: string | undefined): boolean {
   return Boolean(status && /interrupt|cancel/u.test(status))
 }
 
+// Transcripts contain plain protocol data. Compare it directly so replaying
+// a chat never allocates escaped copies of command output, patches or images.
 function sameStructuredValue(left: unknown, right: unknown): boolean {
-  return left === right || JSON.stringify(left) === JSON.stringify(right)
+  if (left === right) return true
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index++) {
+      if (!sameStructuredValue(left[index], right[index])) return false
+    }
+    return true
+  }
+  const before = record(left)
+  const after = record(right)
+  if (!before || !after) return false
+  for (const key of Object.keys(before)) {
+    const value = Object.hasOwn(after, key) ? after[key] : undefined
+    if (!sameStructuredValue(before[key], value)) return false
+  }
+  // Optional properties with an undefined value disappear on the wire.
+  for (const key of Object.keys(after)) {
+    if (after[key] !== undefined && !Object.hasOwn(before, key)) return false
+  }
+  return true
 }
 
 function sameTurn(left: ActivityItem, right: ActivityItem): boolean {
@@ -116,27 +158,11 @@ function pendingUserMatches(pending: ActivityItem, incoming: ActivityItem): bool
     && sameStructuredValue((pending.attachments ?? []).map((file) => file.path), (incoming.attachments ?? []).map((file) => file.path))
 }
 
-function sameTranscriptActivity(left: ActivityItem, right: ActivityItem): boolean {
-  return left.id === right.id
-    && left.threadId === right.threadId
-    && left.turnId === right.turnId
-    && left.itemId === right.itemId
-    && left.kind === right.kind
-    && left.title === right.title
-    && left.content === right.content
-    && sameStructuredValue(left.input, right.input)
-    && sameStructuredValue(left.images, right.images)
-    && sameStructuredValue(left.attachments, right.attachments)
-    && left.status === right.status
-    && left.timestamp === right.timestamp
-    && left.createdAtMs === right.createdAtMs
-    && left.durationMs === right.durationMs
-    && left.continuesTurn === right.continuesTurn
-    && left.phase === right.phase
-    && left.delivery === right.delivery
-    && sameStructuredValue(left.questions, right.questions)
-    && sameStructuredValue(left.questionAnswers, right.questionAnswers)
-    && sameStructuredValue(left.files, right.files)
+export function sameTranscriptActivities(
+  left: readonly ActivityItem[],
+  right: readonly ActivityItem[],
+): boolean {
+  return sameStructuredValue(left, right)
 }
 
 /**
@@ -150,7 +176,8 @@ export function mergeTranscriptActivity(
   incoming: ActivityItem,
 ): ActivityItem[] {
   const { contentUpdate = 'replace', ...activity } = incoming
-  let index = transcriptIndex(items).get(activity.id) ?? -1
+  const lookup = transcriptIndex(items)
+  let index = lookup.positions.get(activity.id) ?? -1
   if (index < 0 && activity.kind === 'user' && activity.itemId) {
     // A local send is already visible before its native userMessage arrives.
     // Acknowledge one pending row; identical messages with native IDs remain
@@ -169,9 +196,8 @@ export function mergeTranscriptActivity(
       }
     }
     const next = [...items, activity]
-    const nextIndex = new Map(transcriptIndex(items))
-    nextIndex.set(activity.id, items.length)
-    transcriptIndices.set(next, nextIndex)
+    transferTranscriptIndex(items, next, lookup)
+    lookup.positions.set(activity.id, items.length)
     return next
   }
 
@@ -192,10 +218,10 @@ export function mergeTranscriptActivity(
       ? `${previous.content}${activity.content}`
       : replacement,
   }
-  if (sameTranscriptActivity(previous, nextItem)) return items
+  if (previous.content === nextItem.content && sameStructuredValue(previous, nextItem)) return items
   const next = [...items]
   next[index] = nextItem
-  if (previous.id === nextItem.id) transcriptIndices.set(next, transcriptIndex(items))
+  if (previous.id === nextItem.id) transferTranscriptIndex(items, next, lookup)
   return next
 }
 
@@ -252,13 +278,14 @@ export function reconcileTranscriptSnapshot(
   replayed: ActivityItem[],
   preserveUnsettled = false,
 ): ActivityItem[] {
+  if (current === replayed) return current
   const currentById = new Map(current.map((item) => [item.id, item]))
-  const replayedIds = new Set(replayed.map((item) => item.id))
   const next = replayed.map((item) => {
     const previous = currentById.get(item.id)
-    return previous && JSON.stringify(previous) === JSON.stringify(item) ? previous : item
+    return previous && sameStructuredValue(previous, item) ? previous : item
   })
   if (preserveUnsettled) {
+    const replayedIds = new Set(replayed.map((item) => item.id))
     next.push(...current.filter((item) => !replayedIds.has(item.id) && unsettled(item)))
   }
   if (next.length === current.length && next.every((item, index) => item === current[index])) {

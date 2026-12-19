@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { isRecord, type ThreadSummary } from '../../src/shared/protocol.js'
 import { workspacePane, workspacePaneIds, type WorkspaceLayoutState } from './workspace-layout-state.js'
 import type { NamedConversation, SavedTabSummary, WorkspaceHistoryService } from './workspace-history-api.js'
@@ -10,6 +11,8 @@ export class WorkspaceHistory implements WorkspaceHistoryService {
   private readonly named = new Map<string, NamedConversation>()
   private openTabs: SavedTabSummary[] = []
   private saved = ''
+  private revision = 0
+  private savedRevision = -1
 
   constructor(private readonly file: string, private readonly publish: (records: NamedConversation[]) => void) {}
 
@@ -26,6 +29,7 @@ export class WorkspaceHistory implements WorkspaceHistoryService {
         })
       }
       this.saved = this.serialize()
+      this.savedRevision = this.revision
       this.publish(this.conversations())
     } catch (error) {
       if (!isRecord(error) || error.code !== 'ENOENT') throw error
@@ -41,12 +45,14 @@ export class WorkspaceHistory implements WorkspaceHistoryService {
       for (const pane of panes) {
         if (!pane.thread) continue
         const prior = this.named.get(pane.thread.id)
-        const titles = new Set(prior?.titles)
         const name = view.name.trim()
-        if (name && !/^(New chat(?: \d+)?|Untitled conversation)$/iu.test(name)) titles.add(name)
+        const addName = name && !/^(New chat(?: \d+)?|Untitled conversation)$/iu.test(name) && !prior?.titles.includes(name)
         // Status and streaming updates do not belong in the durable name index.
         const { status: _status, canAcceptDirectInput: _input, ...thread } = pane.thread
-        this.named.set(thread.id, { thread, titles: [...titles] })
+        if (prior && !addName && isDeepStrictEqual(prior.thread, thread)) continue
+        const titles = prior?.titles ?? []
+        this.named.set(thread.id, { thread, titles: addName ? [...titles, name] : titles })
+        this.revision++
       }
       return {
         id: view.id, title: view.name, active: view.id === layout.activeViewId,
@@ -59,14 +65,22 @@ export class WorkspaceHistory implements WorkspaceHistoryService {
 
   /** Called in the same write queue as the layout, before replacing that layout. */
   async save(): Promise<void> {
+    // Switching tabs refreshes openTabs but normally leaves the durable
+    // index untouched. Avoid serializing every previously closed chat.
+    const revision = this.revision
+    if (revision === this.savedRevision) return
     const content = this.serialize()
-    if (content === this.saved) return
+    if (content === this.saved) {
+      this.savedRevision = revision
+      return
+    }
     await mkdir(path.dirname(this.file), { recursive: true })
     const temporary = `${this.file}.${randomUUID()}.tmp`
     try {
       await writeFile(temporary, content + '\n', { mode: 0o600 })
       await rename(temporary, this.file)
       this.saved = content
+      this.savedRevision = revision
       this.publish(this.conversations())
     } finally { await rm(temporary, { force: true }).catch(() => undefined) }
   }

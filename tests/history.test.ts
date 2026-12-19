@@ -44,6 +44,18 @@ describe('project history groups', () => {
     expect(projectForWorkspace(projects, '/work/unrelated')).toBeUndefined()
   })
 
+  it('respects folder boundaries, registry order and updated project roots', () => {
+    const first = project('first', 'C:\\Work\\App\\')
+    const duplicate = project('second', 'c:/work/app')
+    const nested = project('nested', 'c:/work/app/packages')
+    const projects = [first, duplicate, nested]
+    expect(projectForWorkspace(projects, 'C:/WORK/App')).toBe(first)
+    expect(projectForWorkspace(projects, 'c:/work/app/packages/lib')).toBe(nested)
+    expect(projectForWorkspace(projects, 'c:/work/application')).toBeUndefined()
+    expect(projectForWorkspace([duplicate], 'c:/work/app/packages/lib')).toBe(duplicate)
+    expect(projectForWorkspace([], 'c:/work/app')).toBeUndefined()
+  })
+
   it('keeps registry order and combines unmatched tasks', () => {
     const projects = [project('atlas', '/work/atlas'), project('beacon', '/work/beacon')]
     const groups = groupThreadsByProject([

@@ -21,10 +21,25 @@ async function check() {
       const now=Math.floor(Date.now()/1000);
       const chats=Array.from({length:85},(_,i)=>({id:String(i),title:names[i%names.length],preview:'First prompt',cwd:'/repo/alto',projectId:i%3===0?undefined:'alto',createdAt:now-i*1800,updatedAt:now-i*1800,gitInfo:{branch:i%2?'main':'feature/history'}}));
       const namedHistory=[{thread:{id:'closed',title:'A saved thread',preview:'Schema migration notes',cwd:'/repo/alto',createdAt:now,updatedAt:now},titles:['relnotes']}];
-      const status={revision:0,running:['0'],finished:['1']};
-      const threadStatus={snapshot:()=>status,subscribe:()=>()=>{},acknowledge:()=>{}};
+      window.titleReads=0;window.tabReads=0;
+      const untouchedTitle=chats[79].title;
+      Object.defineProperty(chats[79],'title',{get:()=>{window.titleReads++;return untouchedTitle}});
+      const store=initial=>{
+        let state=initial;
+        const listeners=new Set();
+        return {snapshot:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},
+          update:next=>flushSync(()=>{state=next;for(const listener of listeners)listener()})};
+      };
+      const threadStatus={...store({revision:0,running:['0'],finished:['1']}),acknowledge:()=>{}};
+      window.running=id=>threadStatus.update({revision:threadStatus.snapshot().revision+1,running:[id],finished:['1']});
       const sessionState={projects:[{id:'alto',name:'Alto'}]};
-      const layout={subscribe:()=>()=>{},snapshot:()=>0,tabs:()=>[{id:'custom',title:'Release checklist',threadIds:['0','1'],threads:chats.slice(0,2)}],registerPaneKind:(_owner,kind)=>{Kind=kind.renderer},focusThread:id=>id==='0',openPane:request=>window.opened.push(request),newTab:kind=>window.tabs.push(kind),available:()=>true};
+      let title='Release checklist';
+      let openThreads=chats.slice(0,2);
+      const layout={...store(0),
+        tabs:()=>{window.tabReads++;return [{id:'custom',title,threadIds:['0','1'],threads:openThreads}]},
+        registerPaneKind:(_owner,kind)=>{Kind=kind.renderer},focusThread:id=>id==='0',openPane:request=>window.opened.push(request),newTab:kind=>window.tabs.push(kind),available:()=>true};
+      window.renameTab=value=>{title=value;layout.update(layout.snapshot()+1)};
+      window.updateSummary=()=>{openThreads=[chats[0],{...chats[1],title:'Updated summary',updatedAt:now+1}]};
       const ctx={
         clientHost:{subscribe:()=>()=>{},snapshot:()=>({snapshot:{extensions:{'workspace-layout.history':namedHistory}}}),call:async(method,payload)=>{if(method==='chat-history.search')return new Promise(resolve=>window.pendingSearches.push({payload,resolve}));window.requests.push({method,payload});if(payload.cursor&&failOlder)throw new Error('Disconnected');return {threads:payload.cursor?chats.slice(80):chats.slice(0,80),nextCursor:payload.cursor?null:'older'}}},
         clientSession:{snapshot:()=>sessionState,subscribe:()=>()=>{}},clientWorkspaceLayout:layout,
@@ -99,6 +114,14 @@ async function check() {
         }
       }
     }
+    assert.equal(await run(`Array.from(document.querySelectorAll('.chat-history-row time')).every(time => {
+      const date = new Date(time.dateTime)
+      return time.title === date.toLocaleString() && time.textContent === date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    })`), true, 'history preserves the local time and full timestamp')
+    await run("titleReads=0;tabReads=0;renameTab('Draft release checklist');running('2')")
+    assert.equal(await run('tabReads'), 0, 'unfiltered history does not enumerate tabs on layout changes')
+    assert.equal(await run('titleReads'), 0, 'an unchanged history row skips rendering when another status changes')
+    assert.ok(await run("!!document.querySelectorAll('.chat-history-row')[2].querySelector('[data-thread-status=running]')"))
     await run(`(() => {
       const row = document.querySelectorAll('.chat-history-row')[1]
       row.focus()
@@ -113,10 +136,13 @@ async function check() {
     await run('setVisible(false)')
     await frames()
     assert.equal(await run("document.querySelectorAll('.chat-history-context-menu').length"), 0, 'a hidden pane dismisses its portaled actions')
+    await run("titleReads=0;running('79')")
+    assert.equal(await run('titleReads'), 0, 'background badges do not wake hidden history')
     await run('scrollEnd()')
     await frames()
     assert.equal(await run('requests.length'), 1, 'hidden panes must not load more pages')
     await run('setVisible(true)')
+    assert.ok(await run("!!document.querySelectorAll('.chat-history-row')[79].querySelector('[data-thread-status=running]')"), 'returning shows the current badge')
     await until("!!document.querySelector('[role=alert]')")
     assert.equal(await run('requests.length'), 2)
     await frames()
@@ -136,6 +162,16 @@ async function check() {
     await until("document.querySelectorAll('.chat-history-row').length===2")
     assert.equal(await run('pendingSearches.length'), 0, 'typing must not scan message contents')
     assert.equal(await run("document.querySelectorAll('.chat-history-row-tab').length"), 2, 'a tab title finds all chats in a split tab')
+    await run("renameTab('New title')")
+    assert.equal(await run("document.querySelectorAll('.chat-history-row').length"), 0, 'live title changes update search')
+    await run("setVisible(false);tabReads=0;renameTab('Release checklist')")
+    assert.equal(await run('tabReads'), 0, 'tab changes do not wake hidden search')
+    await run('setVisible(true)')
+    assert.equal(await run("document.querySelectorAll('.chat-history-row').length"), 2, 'returning updates matches without losing the query')
+    await run("updateSummary();searchFor('Updated summary')")
+    await until("document.querySelectorAll('.chat-history-row').length===1")
+    await run("document.querySelector('.chat-history-row').click()")
+    assert.equal(await run('opened.at(-1).thread.title'), 'Updated summary', 'the next query opens the latest thread even without a tab rename')
     await run("searchFor('relnotes')")
     await until("document.querySelectorAll('.chat-history-row').length===1")
     assert.equal(await run("document.querySelector('.chat-history-row-title').textContent"), 'A saved thread', 'closed tab aliases stay searchable')

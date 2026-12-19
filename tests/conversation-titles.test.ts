@@ -144,6 +144,33 @@ it('registers scoped naming, prompt guidance, manual rename protection, and unlo
   expect(extensions.snapshot()[CONVERSATION_TITLES_STATE]).toBeUndefined()
 })
 
+it('invalidates tab names only when the title snapshot changes, including removal', () => {
+  const listeners = new Set<() => void>()
+  let extensions: Record<string, unknown> = {}
+  const source = conversationTabNames({
+    snapshot: () => ({ snapshot: { extensions } }),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  } as unknown as ClientHostService)
+  const publish = (next: typeof extensions) => {
+    extensions = next
+    for (const listener of listeners) listener()
+  }
+  const names: Array<string | undefined> = []
+  const unsubscribe = source.subscribe(() => names.push(source.name('chat')))
+  publish({ status: 1 })
+  publish({ [CONVERSATION_TITLES_STATE]: { chat: { title: 'First', manual: false } } })
+  publish({ ...extensions, status: 2 })
+  publish({ [CONVERSATION_TITLES_STATE]: { chat: { title: 'Renamed', manual: true } } })
+  publish({})
+  publish({ status: 3 })
+  expect(names).toEqual(['First', 'Renamed', undefined])
+  unsubscribe()
+  expect(listeners.size).toBe(0)
+})
+
 it('follows titles only for default tabs and invalidates bindings when the chat changes', () => {
   const snapshot: ConversationTitleSnapshot = { chat: { title: 'Fix unread navigation', manual: false } }
   const source = conversationTabNames({ snapshot: () => ({ snapshot: { extensions: { [CONVERSATION_TITLES_STATE]: snapshot } } }) } as unknown as ClientHostService)

@@ -54,6 +54,7 @@ import {
   activityScope,
   bindPendingTurn,
   reconcileTranscriptSnapshot,
+  sameTranscriptActivities,
   settleTranscriptTurn,
 } from './ui/transcript.js'
 import {
@@ -174,14 +175,6 @@ const FRAME_COALESCED_ACTIVITY_METHODS = new Set([
   'item/fileChange/patchUpdated',
   'item/reasoning/summaryTextDelta',
 ])
-
-function sameActivities(
-  left: CachedThreadActivities['activities'],
-  right: CachedThreadActivities['activities'],
-): boolean {
-  return left.length === right.length
-    && left.every((activity, index) => JSON.stringify(activity) === JSON.stringify(right[index]))
-}
 
 function notificationThreadId(event: HarnessEvent & { type: 'codex.notification' }): string | undefined {
   const params = event.payload.params
@@ -734,7 +727,7 @@ export class SessionService implements ClientSessionService {
       ) return
       if (
         cached
-        && sameActivities(this.state.activities, loaded.activities)
+        && sameTranscriptActivities(this.state.activities, loaded.activities)
       ) {
         const resumed = {
           ...loaded,

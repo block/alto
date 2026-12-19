@@ -27,12 +27,15 @@ export function groupChatHistory(threads: readonly ThreadSummary[], now = new Da
     const valid = timestamp > 0 && Number.isFinite(date.getTime())
     const day = valid ? new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() : 0
     const key = valid ? String(day) : 'unknown'
-    const label = !valid ? 'Earlier'
-      : day === today.getTime() ? 'Today'
-      : day === yesterday.getTime() ? 'Yesterday'
-      : date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}) })
     let group = groups.get(key)
-    if (!group) { group = { key, label, threads: [] }; groups.set(key, group) }
+    if (!group) {
+      const label = !valid ? 'Earlier'
+        : day === today.getTime() ? 'Today'
+        : day === yesterday.getTime() ? 'Yesterday'
+        : date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}) })
+      group = { key, label, threads: [] }
+      groups.set(key, group)
+    }
     group.threads.push(thread)
   }
   return [...groups.values()]

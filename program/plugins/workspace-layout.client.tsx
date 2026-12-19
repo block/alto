@@ -121,7 +121,7 @@ import {
 import { removeWorkspacePaneKind } from './workspace-pages.js'
 import styles from './workspace-layout.css'
 import { WorkspaceTabActionMenu } from './workspace-tab-menu.client.js'
-import { workspaceViewThreads, workspaceViewPaneKinds } from './workspace-tab-data.js'
+import { workspaceViewThreadIds, workspaceViewThreads, workspaceViewPaneKinds } from './workspace-tab-data.js'
 import { activateWorkspaceTab, moveWorkspaceTab, normalizeTabGroups, type WorkspaceTabGroup } from './workspace-tab-groups.js'
 
 const STORAGE_KEY = 'codex-cordis.workspace-layout'
@@ -468,10 +468,11 @@ export class WorkspaceLayoutRegistry implements ClientWorkspaceLayoutService {
     // Publish those changes immediately, but not every streaming render.
     if (paneSelection !== this.paneSelection || tabs.length !== this.tabTargets.length || tabs.some((tab, index) => {
       const previous = this.tabTargets[index]
+      if (tab === previous) return false
       return tab.id !== previous?.id || tab.title !== previous.title || tab.active !== previous.active
-        || tab.threadIds.join('\0') !== previous.threadIds.join('\0')
+        || !sameEntries(tab.threadIds, previous.threadIds)
         || tab.nameBinding?.source !== previous.nameBinding?.source || tab.nameBinding?.id !== previous.nameBinding?.id
-        || (tab.paneKinds ?? []).join('\0') !== (previous.paneKinds ?? []).join('\0')
+        || !sameEntries(tab.paneKinds ?? [], previous.paneKinds ?? [])
     })) {
       this.tabTargets = tabs
       this.paneSelection = paneSelection
@@ -2038,14 +2039,7 @@ export function restoreWorkspacePane(
   }
 }
 
-export { workspaceViewThreads, workspaceViewPaneKinds } from './workspace-tab-data.js'
-
-export function workspaceViewThreadIds(view: WorkspaceView): readonly string[] {
-  return [...new Set(workspacePaneIds(view.root).flatMap((paneId) => {
-    const threadId = workspacePane(view.root, paneId)?.thread?.id
-    return threadId ? [threadId] : []
-  }))]
-}
+export { workspaceViewThreadIds, workspaceViewThreads, workspaceViewPaneKinds } from './workspace-tab-data.js'
 
 export interface WorkspaceThreadPane {
   workspaceId: string
@@ -2219,6 +2213,45 @@ export function WorkspaceTabIcon({ view, kinds }: { view: WorkspaceView; kinds: 
   return <i className="workspace-tab-icon" aria-hidden="true" title={view.name}><Icon size={14} strokeWidth={1.7} /></i>
 }
 
+// The strip supplies fresh drag and menu handlers on each render. Keep those
+// on the outer tab so unchanged icons, titles and plugin badges can stay put.
+const WorkspaceTabContent = memo(function WorkspaceTabContent({
+  view, active, kinds, addons, close, children,
+}: {
+  view: WorkspaceView
+  active: boolean
+  kinds: readonly WorkspacePaneKind[] | undefined
+  addons: readonly WorkspaceTabAddon[]
+  close: ((id: string) => void) | undefined
+  children: ReactNode
+}): ReactNode {
+  const threadIds = workspaceViewThreadIds(view)
+  return <>
+    {kinds && <WorkspaceTabIcon view={view} kinds={kinds} />}
+    {children ?? <>
+      <span className="workspace-tab-title" title="Double-click to rename">{view.name}</span>
+      {addons.map(({ id, renderer: Addon }) => (
+        <Addon workspaceId={view.id} active={active} threadIds={threadIds} key={id} />
+      ))}
+    </>}
+    {close && (
+      <button
+        className="workspace-tab-close"
+        type="button"
+        data-hotkey-action="workspace.tab.close"
+        aria-label={`Close ${view.name}`}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation()
+          close(view.id)
+        }}
+      >
+        <X size={11} />
+      </button>
+    )}
+  </>
+})
+
 function DefaultWorkspaceTabStrip({ orientation = 'horizontal', layout, change, renderTab, beginDrag, children, tabActions = [], overlays, rootRef }: WorkspaceTabStripProps): ReactNode {
   const [menu, setMenu] = useState<{ view: WorkspaceView; x: number; y: number; trigger: HTMLElement }>()
   return <div className="workspace-tabs" role="tablist" aria-label="Workspaces" aria-orientation={orientation}
@@ -2364,12 +2397,29 @@ function WorkspaceLayout({
     () => workspaceNewTabOptions(globalState.projects),
     [globalState.projects],
   )
-  void addonRevision
-  const paneAddons = (
-    ['pane-title', 'after-header', 'conversation-overlay', 'before-composer'] as const
-  ).flatMap((placement) => registry.addons(placement))
+  const { paneAddons, paneKinds, tabAddons } = useMemo(() => ({
+    paneAddons: (['pane-title', 'after-header', 'conversation-overlay', 'before-composer'] as const)
+      .flatMap((placement) => registry.addons(placement)),
+    paneKinds: registry.paneKinds(),
+    tabAddons: registry.tabAddons(),
+  }), [registry, addonRevision])
   const pages = registry.pages()
   const activePage = registry.activePage()
+  // The switcher, history and shortcut handlers read the same tab list.
+  // Selecting a tab changes its active flag without changing any pane tree.
+  const tabs = useMemo(() => layout.views.map((view) => ({
+    id: view.id,
+    title: view.name,
+    ...(view.nameBinding ? { nameBinding: view.nameBinding } : {}),
+    active: false,
+    threadIds: workspaceViewThreadIds(view),
+    threads: workspaceViewThreads(view),
+    paneKinds: workspaceViewPaneKinds(view),
+  })), [layout.views])
+  const activeTabId = activePage ? undefined : layout.activeViewId
+  const tabTargets = useMemo(() => tabs.map((tab) =>
+    tab.id === activeTabId ? { ...tab, active: true } : tab,
+  ), [tabs, activeTabId])
   const migratePages = (current: WorkspaceLayoutState): WorkspaceLayoutState => {
     for (const page of registry.pages()) {
       if (!page.replacesPaneKind) continue
@@ -2379,13 +2429,12 @@ function WorkspaceLayout({
     }
     return registry.syncTabNames(current)
   }
+  // Changing selection or collapsing a group cannot introduce a pane or title binding.
   useLayoutEffect(() => {
     if (!layoutPersistenceReady.current) return
     const migrated = migratePages(layout)
     if (migrated !== layout) setLayout(migrated)
-  }, [layout, addonRevision])
-  const paneKinds = registry.paneKinds()
-  const tabAddons = registry.tabAddons()
+  }, [layout.views, addonRevision])
   const TabStrip = registry.tabStrip()?.renderer ?? DefaultWorkspaceTabStrip
   const TabRail = registry.tabRail()?.renderer
 
@@ -3064,7 +3113,7 @@ function WorkspaceLayout({
     closePane(activeView.id, existing.id)
   }
 
-  const closeView = (viewId: string): void => {
+  const closeView = useCallback((viewId: string): void => {
     const result = closeWorkspaceTab(layoutRef.current, viewId)
     if (!result.closed) return
     const paneIds = workspacePaneIds(result.closed.view.root)
@@ -3086,7 +3135,7 @@ function WorkspaceLayout({
     }
     layoutRef.current = result.layout
     setLayout(result.layout)
-  }
+  }, [])
 
   const canRestoreClosedTab = (): boolean => recentlyClosed.current.length > 0
 
@@ -3280,7 +3329,6 @@ function WorkspaceLayout({
       renderTab={(view, index, presentation = {}) => {
       const renaming = renamingViewId === view.id
       const active = !activePage && view.id === layout.activeViewId
-      const threadIds = workspaceViewThreadIds(view)
       return (
         <div
           className={`workspace-tab${active ? ' is-active' : ''}${renaming ? ' is-renaming' : ''}${presentation.className ? ' ' + presentation.className : ''}`}
@@ -3362,65 +3410,44 @@ function WorkspaceLayout({
             showTabDropTarget(undefined)
           }}
         >
-          {TabRail && <WorkspaceTabIcon view={view} kinds={paneKinds} />}
-          {renaming ? (
-            <>
-            <input
-              ref={renameInput}
-              className="workspace-tab-name-input"
-              defaultValue={renamingViewName.current}
-              readOnly={renameSaving}
-              aria-busy={renameSaving}
-              aria-invalid={Boolean(renameError)}
-              title={renameError || undefined}
-              aria-label={`Rename ${view.name}`}
-              onChange={(event) => { renamingViewName.current = event.target.value }}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onBlur={() => void finishRename(true)}
-              onKeyDown={(event) => {
-                event.stopPropagation()
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void finishRename(true)
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  void finishRename(false)
-                }
-              }}
-            />
-            {renameError && <span className="workspace-tab-rename-error" role="alert" aria-label={renameError} title={renameError}>!</span>}
-            </>
-          ) : (
-            <span className="workspace-tab-title" title="Double-click to rename">{view.name}</span>
-          )}
-          {!renaming && tabAddons.map((addon) => {
-            const Addon = addon.renderer
-            return (
-              <Addon
-                workspaceId={view.id}
-                active={active}
-                threadIds={threadIds}
-                key={addon.id}
-              />
-            )
-          })}
-          {layout.views.length > 1 && (
-            <button
-              className="workspace-tab-close"
-              type="button"
-              data-hotkey-action="workspace.tab.close"
-              aria-label={`Close ${view.name}`}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation()
-                closeView(view.id)
-              }}
-            >
-              <X size={11} />
-            </button>
-          )}
+          <WorkspaceTabContent
+            view={view}
+            active={active}
+            kinds={TabRail ? paneKinds : undefined}
+            addons={tabAddons}
+            close={layout.views.length > 1 ? closeView : undefined}
+          >
+            {renaming ? (
+              <>
+                <input
+                  ref={renameInput}
+                  className="workspace-tab-name-input"
+                  defaultValue={renamingViewName.current}
+                  readOnly={renameSaving}
+                  aria-busy={renameSaving}
+                  aria-invalid={Boolean(renameError)}
+                  title={renameError || undefined}
+                  aria-label={`Rename ${view.name}`}
+                  onChange={(event) => { renamingViewName.current = event.target.value }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onBlur={() => void finishRename(true)}
+                  onKeyDown={(event) => {
+                    event.stopPropagation()
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      void finishRename(true)
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault()
+                      void finishRename(false)
+                    }
+                  }}
+                />
+                {renameError && <span className="workspace-tab-rename-error" role="alert" aria-label={renameError} title={renameError}>!</span>}
+              </>
+            ) : null}
+          </WorkspaceTabContent>
         </div>
       )
     }}>
@@ -3517,15 +3544,7 @@ function WorkspaceLayout({
         cycleTabs={cycleTabs}
         selectTab={selectTab}
         selectTabShortcut={selectTabShortcut}
-        tabs={() => layout.views.map((view) => ({
-          id: view.id,
-          title: view.name,
-          ...(view.nameBinding ? { nameBinding: view.nameBinding } : {}),
-          active: !activePage && view.id === layout.activeViewId,
-          threadIds: workspaceViewThreadIds(view),
-          threads: workspaceViewThreads(view),
-          paneKinds: workspaceViewPaneKinds(view),
-        }))}
+        tabs={() => tabTargets}
         moveActiveTab={moveActiveTab}
         newTab={(kind, thread, project) => addView(project, kind, thread)}
         showThreadInPane={showThreadInPane}

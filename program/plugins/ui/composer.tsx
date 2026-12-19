@@ -193,8 +193,18 @@ export function composerValueIsExternal(
     || (value !== receivedValue && value !== liveValue)
 }
 
-function syncComposerMeasurement(measure: HTMLDivElement | null, value: string): void {
+function syncComposerMeasurement(measure: HTMLDivElement | null, value: string, lineLimit: number): void {
   if (!measure) return
+  // Complete hard lines are a lower bound on wrapped lines at every width.
+  // Once those alone overflow, the rest cannot affect the editor's height.
+  if (value.length > lineLimit) {
+    let end = -1
+    for (let line = 0; line < lineLimit; line += 1) {
+      end = value.indexOf('\n', end + 1)
+      if (end === -1) break
+    }
+    if (end !== -1) value = value.slice(0, end + 1)
+  }
   const text = composerMeasurementText(value)
   // Mutating an existing Text node updates characterData without childList
   // churn, so document-wide subtree MutationObservers do not wake on keystrokes.
@@ -356,6 +366,12 @@ function markdownAffixes(element: HTMLElement): MarkdownAffixes | undefined {
   return undefined
 }
 
+function serializeChildren(node: Node): string {
+  let value = ''
+  for (let child = node.firstChild; child; child = child.nextSibling) value += serializeNode(child)
+  return value
+}
+
 function serializeNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
   if (!(node instanceof HTMLElement)) return ''
@@ -364,16 +380,15 @@ function serializeNode(node: Node): string {
   }
   const affixes = markdownAffixes(node)
   if (affixes) {
-    const content = [...affixes.content.childNodes].map(serializeNode).join('')
+    const content = serializeChildren(affixes.content)
     return content ? `${affixes.prefix}${content}${affixes.suffix}` : ''
   }
-  const content = [...node.childNodes].map(serializeNode).join('')
+  const content = serializeChildren(node)
   if ((node.tagName === 'DIV' || node.tagName === 'P') && node.nextSibling) return `${content}\n`
   return content
 }
 
 function serializeEditor(root: HTMLElement): string {
-  const children = [...root.childNodes]
   // After deletion, Chromium can wrap its filler BR in empty block elements.
   // Follow a single-child chain so intentional blank lines keep their siblings.
   let filler: Node = root
@@ -383,7 +398,7 @@ function serializeEditor(root: HTMLElement): string {
     && filler.tagName === 'BR'
     && !filler.hasAttribute('data-composer-trailing-break')
   ) return ''
-  return children.map(serializeNode).join('')
+  return serializeChildren(root)
 }
 
 function selectionOffset(root: HTMLElement, target: Node | null, targetOffset: number): number {
@@ -413,10 +428,7 @@ function selectionOffset(root: HTMLElement, target: Node | null, targetOffset: n
         // Plain containers have no hidden suffix. Avoid serializing their
         // entire subtree again just to return the position already found.
         if (!affixes) return position
-        const contentLength = [...content.childNodes]
-          .map(serializeNode)
-          .join('')
-          .length
+        const contentLength = serializeChildren(content).length
         const contentEnd = (affixes?.prefix.length ?? 0) + contentLength
         // A visual caret at the end of formatted text belongs after its hidden
         // closing Markdown delimiter. This keeps the next word from inheriting
@@ -433,8 +445,17 @@ function selectionOffset(root: HTMLElement, target: Node | null, targetOffset: n
   return visit(root, targetOffset) ?? serializeEditor(root).length
 }
 
-function caretOffset(root: HTMLElement): number {
+function caretOffset(root: HTMLElement, sourceLength?: number): number {
   const selection = window.getSelection()
+  // A direct text node at the end has no hidden Markdown suffix. Count
+  // backwards from the value already read instead of walking every sibling.
+  if (sourceLength !== undefined && selection) {
+    const node = selection.focusNode
+    if (node === root && selection.focusOffset === root.childNodes.length) return sourceLength
+    if (node === root.lastChild && node instanceof Text) {
+      return sourceLength - node.length + selection.focusOffset
+    }
+  }
   return selectionOffset(root, selection?.focusNode ?? null, selection?.focusOffset ?? 0)
 }
 
@@ -571,7 +592,8 @@ function insertTextAtCaret(root: HTMLElement, text: string): { value: string; ca
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)
-  return { value: serializeEditor(root), caret: caretOffset(root) }
+  const value = serializeEditor(root)
+  return { value, caret: caretOffset(root, value.length) }
 }
 
 function filterSkills(skills: SkillOption[], query: string): SkillOption[] {
@@ -736,6 +758,7 @@ export function Composer({
 }): ReactNode {
   const editor = useRef<HTMLDivElement>(null)
   const editorMeasure = useRef<HTMLDivElement>(null)
+  const measureLineLimit = useRef(Infinity)
   const pendingCaret = useRef<number | undefined>(undefined)
   const fileInput = useRef<HTMLInputElement>(null)
   const permissionControl = useRef<HTMLDivElement>(null)
@@ -772,7 +795,7 @@ export function Composer({
   const updateLiveValue = (nextValue: string): void => {
     const hadMessage = Boolean(liveValue.current.trim())
     liveValue.current = nextValue
-    syncComposerMeasurement(editorMeasure.current, nextValue)
+    syncComposerMeasurement(editorMeasure.current, nextValue, measureLineLimit.current)
     const nextHasMessage = Boolean(nextValue.trim())
     if (hadMessage !== nextHasMessage) setHasMessage(nextHasMessage)
   }
@@ -867,7 +890,7 @@ export function Composer({
       || requestedCaret !== undefined
       || externalValueChanged
     if (!shouldProject) {
-      syncComposerMeasurement(editorMeasure.current, liveValue.current)
+      syncComposerMeasurement(editorMeasure.current, liveValue.current, measureLineLimit.current)
       return
     }
     if (externalValueChanged) updateLiveValue(value)
@@ -888,7 +911,7 @@ export function Composer({
     }
     pendingCaret.current = undefined
     projectionInitialized.current = true
-    syncComposerMeasurement(editorMeasure.current, liveValue.current)
+    syncComposerMeasurement(editorMeasure.current, liveValue.current, measureLineLimit.current)
   })
 
   useLayoutEffect(() => {
@@ -897,6 +920,12 @@ export function Composer({
     if (!input || !measure) return
 
     const resize = (): void => {
+      const lineHeight = Number.parseFloat(getComputedStyle(measure).lineHeight)
+      const limit = lineHeight > 0 ? Math.ceil(Math.max(31, maxHeight) / lineHeight) + 1 : Infinity
+      if (measureLineLimit.current !== limit) {
+        measureLineLimit.current = limit
+        syncComposerMeasurement(measure, liveValue.current, limit)
+      }
       const measuredHeight = measure.scrollHeight
       const height = `${composerEditorHeight(measuredHeight, maxHeight)}px`
       if (input.style.getPropertyValue('--composer-editor-height') !== height) {
@@ -1248,7 +1277,7 @@ export function Composer({
             onFocus={() => { if (modelPickerOpen) changeModelPickerOpen(false); setEditing(true) }}
             onInput={(event: FormEvent<HTMLDivElement>) => {
               const nextValue = serializeEditor(event.currentTarget)
-              updateCaret(caretOffset(event.currentTarget), true, nextValue)
+              updateCaret(caretOffset(event.currentTarget, nextValue.length), true, nextValue)
               onChange(nextValue)
               setDismissedQuery(undefined)
             }}

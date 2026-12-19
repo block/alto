@@ -260,6 +260,37 @@ describe('saved ACP chats', () => {
     expect(f.prompt).toHaveBeenLastCalledWith('pi-session', [{ type: 'text', text: 'Continue' }])
   })
 
+  it('reuses the first timestamp during streaming and settles stale text when history is replaced', async () => {
+    const f = await fixture()
+    const chat = await f.chats.create('pi', '/tmp/project', 'ask')
+    const first = '2026-10-29T20:00:00Z'
+    const later = '2026-10-29T20:02:00Z'
+    const event = { providerId: 'pi', sessionId: 'pi-session', turnId: 'turn', occurredAt: first }
+    const append = (messageId: string, text: string, occurredAt: string) => f.chats.event({
+      ...event, occurredAt, type: 'message.delta', role: 'agent', messageId, content: { type: 'text', text },
+    })
+    f.chats.event({ ...event, type: 'turn.started' })
+    append('a', 'First', first)
+    const timestamp = chat.activities[0]!.timestamp
+    const format = vi.spyOn(Date.prototype, 'toLocaleTimeString')
+    try {
+      append('a', ' part', later)
+      expect(format).not.toHaveBeenCalled()
+    } finally { format.mockRestore() }
+    expect(chat.activities[0]).toMatchObject({ content: 'First part', timestamp, createdAtMs: Date.parse(first) })
+
+    // A reloaded transcript can include older segments still marked as live.
+    chat.activities = [{ id: 'old', kind: 'reasoning', title: 'Thinking', content: 'Old', timestamp: '', status: 'streaming' }, ...chat.activities]
+    append('a', ' again', later)
+    expect(chat.activities[0]?.status).toBe('completed')
+    append('b', 'Second', later)
+    append('a', '!', later)
+    expect(chat.activities.slice(1)).toMatchObject([
+      { content: 'First part again!', timestamp, createdAtMs: Date.parse(first), status: 'streaming' },
+      { content: 'Second', createdAtMs: Date.parse(later), status: 'completed' },
+    ])
+  })
+
   it('routes only matching provider events and exact permission requests to a chat', async () => {
     const f = await fixture()
     const pi = await f.chats.create('pi', '/tmp/pi-project', 'ask')
@@ -373,6 +404,9 @@ describe('saved ACP chats', () => {
     f.chats.event({ ...event, type: 'tool.updated', toolCallId: 'edit', title: 'Edit readme', status: 'completed' })
     expect(chat.activities[0]).toMatchObject({ kind: 'file', files: [{ additions: 1, deletions: 1, diff: expect.stringContaining('-old\n+new') }] })
     f.chats.event({ ...event, type: 'message.delta', role: 'agent', content: { type: 'image', mimeType: 'image/png', data: 'YWJj' } })
+    f.chats.event({ ...event, type: 'message.delta', role: 'agent', content: { type: 'text', text: 'Caption' } })
+    expect(chat.activities).toHaveLength(2)
+    expect(chat.activities[1]?.content).toBe('Caption')
     expect(chat.activities[1]?.images?.[0]?.url).toBe('data:image/png;base64,YWJj')
     f.chats.event({ ...event, type: 'plan.updated', entries: [{ content: 'Edit readme', status: 'completed' }] })
     f.chats.event({ ...event, type: 'usage.updated', used: 500, size: 200000 })

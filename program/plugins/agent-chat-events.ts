@@ -3,7 +3,12 @@ import { createPatch, diffLines } from 'diff'
 import type { AgentEvent } from '../../src/server/services/agent-registry.js'
 import type { AgentChat } from './agent-chats-api.js'
 import { taskActive } from './orchestrator-api.js'
-import { mergeActivity } from './ui/activity-model.js'
+import { findTranscriptActivity, mergeTranscriptActivity as mergeActivity, type ActivityItem } from './ui/transcript.js'
+import { activityTimestamp } from './ui/values.js'
+
+// Only a transcript we just merged is known to have a single live text
+// segment. Restored transcripts and new segments still need a full pass.
+const streamingText = new WeakMap<ActivityItem[], string>()
 
 // ACP text has no end event. A segment is finished once any other item follows
 // it; leaving it streaming would keep it the turn's live trace.
@@ -17,34 +22,38 @@ function finishTextSegments(chat: Pick<AgentChat, 'activities'>, currentId?: str
 // queue state. A child event must not complete its parent's turn.
 function applyTranscriptEvent(chat: Pick<AgentChat, 'activities'>, event: AgentEvent, threadId: string, sessionTurnId?: string): boolean {
   const turnId = 'turnId' in event ? event.turnId ?? sessionTurnId : sessionTurnId
-  const base = { threadId, ...(turnId ? { turnId } : {}),
-    timestamp: new Date(event.occurredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    createdAtMs: Date.parse(event.occurredAt) }
+  // Merging preserves the first timestamp. Avoid formatting a date that would
+  // be discarded for every subsequent token or tool update.
+  const base = (previous?: ActivityItem) => ({ threadId, ...(turnId ? { turnId } : {}),
+    timestamp: previous?.timestamp || activityTimestamp(new Date(event.occurredAt)),
+    createdAtMs: previous?.createdAtMs ?? Date.parse(event.occurredAt) })
   if (event.type === 'message.delta' && event.role !== 'user' && event.content.type === 'text') {
     const kind = event.role === 'thought' ? 'reasoning' : 'agent'
     // Most ACP agents omit message IDs; separate text on either side of a tool call.
     const last = chat.activities.at(-1)
     const id = event.messageId ? `${kind}:${turnId}:${event.messageId}`
       : last?.kind === kind && last.turnId === turnId ? last.id : `${kind}:${randomUUID()}`
-    finishTextSegments(chat, id)
-    chat.activities = mergeActivity(chat.activities, { ...base, id, kind, title: kind === 'agent' ? 'Assistant' : 'Thinking',
+    const previous = last?.id === id && last.status === 'streaming' && streamingText.get(chat.activities) === id ? last : undefined
+    if (!previous) finishTextSegments(chat, id)
+    chat.activities = mergeActivity(chat.activities, { ...base(previous), id, kind, title: kind === 'agent' ? 'Assistant' : 'Thinking',
       content: event.content.text, contentUpdate: 'append', status: 'streaming' })
+    streamingText.set(chat.activities, id)
   } else if (event.type === 'message.delta' && event.role === 'user') {
     finishTextSegments(chat)
     const part = event.content
     const id = event.messageId ? `user:${event.messageId}` : `user:${randomUUID()}`
-    chat.activities = mergeActivity(chat.activities, { ...base, id, kind: 'user', title: 'You',
+    chat.activities = mergeActivity(chat.activities, { ...base(), id, kind: 'user', title: 'You',
       content: part.type === 'text' ? part.text : part.type === 'resource' ? `[${part.name.replaceAll(']', '')}](${part.uri})` : '',
       contentUpdate: 'append', ...(part.type === 'image' ? { images: [{ name: 'Image', mediaType: part.mimeType, url: `data:${part.mimeType};base64,${part.data}` }] } : {}) })
   } else if (event.type === 'message.delta' && event.role === 'agent') {
     const part = event.content
     finishTextSegments(chat)
-    chat.activities.push({ ...base, id: `agent:${randomUUID()}`, kind: 'agent', title: 'Assistant',
+    chat.activities.push({ ...base(), id: `agent:${randomUUID()}`, kind: 'agent', title: 'Assistant',
       content: part.type === 'resource' ? `[${part.name.replaceAll(']', '')}](${part.uri})` : '',
       ...(part.type === 'image' ? { images: [{ name: 'Agent image', mediaType: part.mimeType, url: `data:${part.mimeType};base64,${part.data}` }] } : {}) })
   } else if (event.type === 'tool.started' || event.type === 'tool.updated') {
     const id = `tool:${turnId}:${event.toolCallId}`
-    const previous = chat.activities.find((item) => item.id === id)
+    const previous = findTranscriptActivity(chat.activities, id)
     if (!previous) finishTextSegments(chat)
     const files = event.patches?.length ? event.patches.map((file) => ({ ...file,
       additions: file.diff.split('\n').filter((line) => line.startsWith('+') && !line.startsWith('+++')).length,
@@ -56,11 +65,11 @@ function applyTranscriptEvent(chat: Pick<AgentChat, 'activities'>, event: AgentE
         additions: chunks.reduce((sum, chunk) => sum + (chunk.added ? chunk.count : 0), 0),
         deletions: chunks.reduce((sum, chunk) => sum + (chunk.removed ? chunk.count : 0), 0) }
     }) : previous?.files
-    chat.activities = mergeActivity(chat.activities, { ...base, id, kind: files?.length ? 'file' : event.kind === 'execute' ? 'command' : previous?.kind ?? 'tool', title: event.title,
+    chat.activities = mergeActivity(chat.activities, { ...base(previous), id, kind: files?.length ? 'file' : event.kind === 'execute' ? 'command' : previous?.kind ?? 'tool', title: event.title,
       ...(files ? { files } : {}),
       content: event.content ?? previous?.content ?? '', contentUpdate: 'replace', status: event.status ?? previous?.status ?? 'in_progress' })
   } else if (event.type === 'plan.updated') {
-    chat.activities = mergeActivity(chat.activities, { ...base, id: `plan:${turnId}`, kind: 'status', title: 'Plan',
+    chat.activities = mergeActivity(chat.activities, { ...base(), id: `plan:${turnId}`, kind: 'status', title: 'Plan',
       content: event.entries.map((entry) => `${entry.status === 'completed' ? '✓' : '•'} ${entry.content}`).join('\n'), contentUpdate: 'replace' })
   } else return false
   return true
@@ -117,7 +126,7 @@ export function applyAgentChatEvent(chat: AgentChat, event: AgentEvent): boolean
     chat.summary.preview = text.slice(0, 200)
     chat.activities = mergeActivity(chat.activities, { id: `user:${event.messageId}`, threadId: chat.summary.id,
       ...(event.turnId ? { turnId: event.turnId } : {}), kind: 'user', title: 'You', content: text,
-      contentUpdate: 'replace', timestamp: new Date(event.occurredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      contentUpdate: 'replace', timestamp: activityTimestamp(new Date(event.occurredAt)),
       createdAtMs: Date.parse(event.occurredAt), images: event.input.flatMap((part) => part.type === 'image'
         ? [{ name: 'Image', mediaType: part.mimeType, url: `data:${part.mimeType};base64,${part.data}` }] : []) })
     return true
@@ -197,7 +206,7 @@ export function applyAgentChatEvent(chat: AgentChat, event: AgentEvent): boolean
       id: `answer:${event.requestId}`, threadId: chat.summary.id, ...(chat.turnId ? { turnId: chat.turnId } : {}),
       kind: 'agent', title: 'Answered', content: event.answer.message, contentUpdate: 'replace', delivery: 'async',
       questions: [{ title: event.answer.message }], questionAnswers: [event.answer.values.join(' · ')],
-      timestamp: new Date(event.occurredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), createdAtMs: Date.parse(event.occurredAt),
+      timestamp: activityTimestamp(new Date(event.occurredAt)), createdAtMs: Date.parse(event.occurredAt),
     })
   }
   else if (event.type === 'permission.requested') {
